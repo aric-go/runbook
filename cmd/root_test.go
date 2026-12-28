@@ -27,6 +27,26 @@ func TestRootVersionOutput(t *testing.T) {
 	}
 }
 
+func TestRootHelpShowsAliases(t *testing.T) {
+	_ = config.InitConfig()
+	var buf bytes.Buffer
+	root := newRootCmd()
+	root.SetOut(&buf)
+	root.SetErr(&buf)
+	root.SetArgs([]string{"--help"})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	out := buf.String()
+	for _, want := range []string{
+		"[alias: bv]", "[alias: d]", "[alias: dw]", "[alias: up]",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("help output should contain %q, got:\n%s", want, out)
+		}
+	}
+}
+
 func TestRootWelcomeOutput(t *testing.T) {
 	_ = config.InitConfig()
 	var buf bytes.Buffer

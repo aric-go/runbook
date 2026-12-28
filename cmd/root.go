@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"runbook/internal/config"
 
@@ -33,6 +34,7 @@ func newRootCmd() *cobra.Command {
 		},
 	}
 	root.SetVersionTemplate("{{with .Name}}{{printf \"%s \" .}}{{end}}{{printf \"version %s\" .Version}}\n")
+	root.SetUsageTemplate(aliasUsageTemplate(root.UsageTemplate()))
 	root.PersistentFlags().StringP("cwd", "c", ".", viper.GetString("flags.cwd"))
 	root.PersistentFlags().BoolP("verbose", "V", false, viper.GetString("flags.verbose"))
 	root.AddCommand(newBumpCmd())
@@ -40,6 +42,14 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(newDownCmd())
 	root.AddCommand(newDevCmd())
 	return root
+}
+
+// aliasUsageTemplate appends "[alias: ...]" to each command line in Cobra's
+// default usage template so aliases are visible in "Available Commands".
+func aliasUsageTemplate(tmpl string) string {
+	const line = "{{rpad .Name .NamePadding }} {{.Short}}"
+	const withAlias = `{{rpad .Name .NamePadding }} {{.Short}}{{if .Aliases}} [alias: {{range $i, $a := .Aliases}}{{if $i}}, {{end}}{{$a}}{{end}}]{{end}}`
+	return strings.ReplaceAll(tmpl, line, withAlias)
 }
 
 var rootCmd *cobra.Command

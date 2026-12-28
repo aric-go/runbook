@@ -82,7 +82,7 @@ docs/requirements/              需求与实施计划（NNN-标题.md）
 ## 新增命令
 
 1. 用 `cobra-cli add <command-name>` 在 `cmd/` 新建命令文件，会自动注册到根命令。
-2. 每个命令都要有别名：`Aliases: []string{"xx"}`。
+2. 每个命令都要有别名：`Aliases: []string{"xx"}`；根命令的 `aliasUsageTemplate` 会自动在 `Available Commands` 每行末尾追加 `[alias: xx]`，新增命令无需改模板。
 3. 所有 flag 必须用带短名的 `StringP` / `BoolP` / `IntP` 等 `P` 系列方法，不要使用无短名的 `String` / `Bool` / `Int`。
 4. 文案集中在 `internal/config/assets/strings.yml`，由 Viper 读取，不硬编码在命令里。
 5. 有初始化 `init` 命令时，模板文件放在 `internal/config/assets/`，用 `//go:embed` 打进二进制。
