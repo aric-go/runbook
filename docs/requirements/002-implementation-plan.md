@@ -19,8 +19,8 @@
 
 | 约定项 | 固定值 | 可覆盖方式 |
 |---|---|---|
-| `bump` 工作目录 | 当前目录的 `package.json` 顶层 `version`；不向上查找，不假定任何 workspace 布局 | `-C/--dir` 全局 flag 指定目录 |
-| 项目根定位（服务命令，Phase 2 起） | 从当前工作目录向上查找同时含 `package.json`、`apps/web/package.json`、`apps/server/` 的目录 | `-C/--dir` 全局 flag 指定工作目录 |
+| `bump` 工作目录 | 当前目录的 `package.json` 顶层 `version`；不向上查找，不假定任何 workspace 布局 | `-c/--cwd` 全局 flag 指定目录 |
+| 项目根定位（服务命令，Phase 2 起） | 从当前工作目录向上查找同时含 `package.json`、`apps/web/package.json`、`apps/server/` 的目录 | `-c/--cwd` 全局 flag 指定工作目录 |
 | 后端工作目录与启动命令 | `apps/server` 下 `bun src/index.ts` | 无 |
 | 环境切换 | `--prod` 设 `NODE_ENV=production`（Bun 自动加载 `.env.production`）；默认 `development` 加载 `.env` | `-e/--env` |
 | 后端端口 | `3300` | `-p/--port` |
@@ -35,7 +35,7 @@
 
 ## 3. 命令规格
 
-所有命令沿用 `CLAUDE.md` 约定：设置 `Aliases`，flag 使用带短名的 `P` 系列方法，帮助文案集中在 `internal/config/assets/strings.yml`。全局 flag：`-C/--dir`（指定项目根目录）、`-V/--verbose`（`-v` 已由模板占用为 `--version` 短名）。
+所有命令沿用 `CLAUDE.md` 约定：设置 `Aliases`，flag 使用带短名的 `P` 系列方法，帮助文案集中在 `internal/config/assets/strings.yml`。全局 flag：`-c/--cwd`（指定项目根目录）、`-V/--verbose`（`-v` 已由模板占用为 `--version` 短名）。
 
 ### 3.1 `bump`（别名 `bv`）—— 核心命令，纯 Go 实现
 
@@ -50,7 +50,7 @@ runbook bump patch --preid rc     # 指定级别 + 预发布标识
 Flag：`-l/--level`（`patch` | `minor` | `major`，也可作为位置参数传入，不传时按默认 patch 语义处理）、`-p/--preid <id>`（预发布标识，如 `beta`、`rc`）。
 
 执行流程：
-1. 读取 `-C/--dir`（默认当前目录）下的 `package.json`，不做向上查找。
+1. 读取 `-c/--cwd`（默认当前目录）下的 `package.json`，不做向上查找。
 2. 用 JSON 解码器定位**顶层** `version` 字符串值的字节区间，按级别与 `--preid` 计算下一个版本；嵌套对象中的 `version` 字段一律忽略。
 3. 仅替换该值的字节区间并写回文件，**key 顺序、缩进、换行与其余所有字节原样保留**（不做 JSON 反序列化再序列化）。
 4. stdout **只输出新版本号**（如 `0.0.1`、`0.0.1-beta.0`），诊断信息走 stderr。
@@ -172,7 +172,7 @@ internal/
 
 | 现有命令 | runbook 命令 |
 |---|---|
-| `just bump [level]` | `cd apps/web && runbook bump [level]` 或 `runbook -C apps/web bump [level]` |
+| `just bump [level]` | `cd apps/web && runbook bump [level]` 或 `runbook -c apps/web bump [level]` |
 | `just dev` / `d` | `runbook dev` / `d` |
 | `just up [prod]` | `runbook start` / `up` `[--prod]` |
 | `just down` / `dw` | `runbook down` / `dw` |

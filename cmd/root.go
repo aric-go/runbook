@@ -27,7 +27,7 @@ func newRootCmd() *cobra.Command {
 		},
 	}
 	root.SetVersionTemplate("{{with .Name}}{{printf \"%s \" .}}{{end}}{{printf \"version %s\" .Version}}\n")
-	root.PersistentFlags().StringP("dir", "C", ".", viper.GetString("flags.dir"))
+	root.PersistentFlags().StringP("cwd", "c", ".", viper.GetString("flags.cwd"))
 	root.PersistentFlags().BoolP("verbose", "V", false, viper.GetString("flags.verbose"))
 	root.AddCommand(newBumpCmd())
 	return root

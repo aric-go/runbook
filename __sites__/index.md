@@ -18,7 +18,7 @@ just macos-build
 
 ## bump（别名 bv）
 
-只读写当前目录（或 `-C/--dir` 指定目录）下的 `package.json` 顶层 `version`：
+只读写当前目录（或 `-c/--cwd` 指定目录）下的 `package.json` 顶层 `version`：
 
 - 不向上查找项目根，不假定任何 workspace 布局；
 - 不调用 `npm` / `node` / `bun`，无外部运行时依赖；
@@ -33,8 +33,8 @@ runbook bump --preid beta          # 1.0.5 -> 1.0.6-beta.0
 runbook bump -p beta               # 1.0.6-beta.0 -> 1.0.6-beta.1（序号递增）
 runbook bump                       # 1.0.6-beta.0 -> 1.0.6（退出预发布）
 
-runbook -C apps/web bump           # 指定目录
-runbook -C apps/web bump -l patch -p beta -V   # -V 输出诊断到 stderr
+runbook -c apps/web bump           # 指定目录
+runbook -c apps/web bump -l patch -p beta -V   # -V 输出诊断到 stderr
 ```
 
 ### 预发布递增规则
@@ -55,7 +55,7 @@ runbook -C apps/web bump -l patch -p beta -V   # -V 输出诊断到 stderr
 | --- | --- |
 | `-l, --level <level>` | `patch`（默认）/ `minor` / `major`，也可作为位置参数传入 |
 | `-p, --preid <id>` | 预发布标识，如 `beta`、`rc` |
-| `-C, --dir <dir>` | 全局：包含 `package.json` 的工作目录，默认当前目录 |
+| `-c, --cwd <dir>` | 全局：包含 `package.json` 的工作目录，默认当前目录 |
 | `-V, --verbose` | 全局：输出诊断信息到 stderr（`-v` 已用于 `--version`） |
 
 ## 根命令与构建

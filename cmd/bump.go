@@ -27,7 +27,7 @@ func newBumpCmd() *cobra.Command {
 				}
 				level = args[0]
 			}
-			dir, err := cmd.Flags().GetString("dir")
+			dir, err := cmd.Flags().GetString("cwd")
 			if err != nil {
 				return err
 			}

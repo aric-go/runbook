@@ -15,7 +15,7 @@ app:
 version:
   help: "Show the version of the application (from nested yaml)"
 flags:
-  dir: "Working directory containing package.json (default: current directory)"
+  cwd: "Working directory containing package.json (default: current directory)"
   verbose: "Enable verbose output"
 commands:
   bump:
