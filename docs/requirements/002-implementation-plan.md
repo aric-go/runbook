@@ -35,7 +35,7 @@
 
 ## 3. 命令规格
 
-所有命令沿用 `CLAUDE.md` 约定：设置 `Aliases`，flag 使用带短名的 `P` 系列方法，帮助文案集中在 `internal/config/assets/strings.yml`。全局 flag：`-C/--dir`（指定项目根目录）、`-v/--verbose`。
+所有命令沿用 `CLAUDE.md` 约定：设置 `Aliases`，flag 使用带短名的 `P` 系列方法，帮助文案集中在 `internal/config/assets/strings.yml`。全局 flag：`-C/--dir`（指定项目根目录）、`-V/--verbose`（`-v` 已由模板占用为 `--version` 短名）。
 
 ### 3.1 `bump`（别名 `bv`）—— 核心命令，纯 Go 实现
 
@@ -47,7 +47,7 @@ runbook bump --preid beta         # 预发布递增，如 0.0.0 -> 0.0.1-beta.0
 runbook bump patch --preid rc     # 指定级别 + 预发布标识
 ```
 
-Flag：`-l/--level`（`patch` | `minor` | `major`，默认 `patch`）、`-p/--preid <id>`（预发布标识，如 `beta`、`rc`）。
+Flag：`-l/--level`（`patch` | `minor` | `major`，也可作为位置参数传入，不传时按默认 patch 语义处理）、`-p/--preid <id>`（预发布标识，如 `beta`、`rc`）。
 
 执行流程：
 1. 定位项目根，读取 `apps/web/package.json`。
@@ -64,11 +64,11 @@ Flag：`-l/--level`（`patch` | `minor` | `major`，默认 `patch`）、`-p/--pr
 | `1.2.3` | `bump major --preid rc` | `2.0.0-rc.0`（major 递增，minor/patch 归零） |
 | `1.2.4-beta.0` | `bump --preid beta` | `1.2.4-beta.1`（同 preid，序号 +1） |
 | `1.2.4-beta.1` | `bump --preid rc` | `1.2.4-rc.0`（preid 变化，序号归零） |
-| `1.2.4-beta.1` | `bump --preid beta` | `1.2.5-beta.0`（显式 patch 级别时先升 patch 位，序号归零） |
+| `1.2.4-beta.1` | `bump patch --preid beta` | `1.2.5-beta.0`（显式 patch 级别时先升 patch 位，序号归零） |
 | `1.2.4-beta.1` | `bump`（不带 preid） | `1.2.4`（退出预发布，不再额外 +1） |
 | `1.2.4-beta.1` | `bump minor` | `1.3.0` |
 
-规则概括：指定 `minor` / `major` 或显式 `patch` 时先按级别递增并归零低位、预发布序号从 `0` 开始；仅传 `--preid`（不传级别）时，若当前已是同 preid 的预发布则序号 +1，否则按 patch +1 并进入预发布。
+规则概括：显式传级别（`patch` / `minor` / `major`）时先按级别递增、归零低位、预发布序号从 `0` 开始；不传级别时，稳定版按 patch +1（有 `--preid` 则进入预发布），预发布版保持基础版本号不变——同 preid 序号 +1、不同 preid 序号归零、不带 `--preid` 则退出预发布。
 
 关键约束：
 - 不调用 npm / node / bun，只用 Go 标准库；无外部运行时依赖。

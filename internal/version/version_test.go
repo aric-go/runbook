@@ -1,0 +1,85 @@
+package version
+
+import "testing"
+
+func TestNext(t *testing.T) {
+	tests := []struct {
+		name    string
+		current string
+		level   string
+		preid   string
+		want    string
+	}{
+		{"default patch", "0.0.0", "", "", "0.0.1"},
+		{"stable patch", "1.2.3", "", "", "1.2.4"},
+		{"explicit patch", "1.2.3", "patch", "", "1.2.4"},
+		{"minor", "1.2.3", "minor", "", "1.3.0"},
+		{"major", "1.2.3", "major", "", "2.0.0"},
+		{"preid from stable", "1.2.3", "", "beta", "1.2.4-beta.0"},
+		{"minor with preid", "1.2.3", "minor", "beta", "1.3.0-beta.0"},
+		{"major with preid", "1.2.3", "major", "rc", "2.0.0-rc.0"},
+		{"same preid increments number", "1.2.4-beta.0", "", "beta", "1.2.4-beta.1"},
+		{"different preid resets number", "1.2.4-beta.1", "", "rc", "1.2.4-rc.0"},
+		{"explicit patch on prerelease", "1.2.4-beta.1", "patch", "beta", "1.2.5-beta.0"},
+		{"exit prerelease", "1.2.4-beta.1", "", "", "1.2.4"},
+		{"minor exits prerelease", "1.2.4-beta.1", "minor", "", "1.3.0"},
+		{"preid without number", "1.2.4-beta", "", "beta", "1.2.4-beta.1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cur, err := Parse(tt.current)
+			if err != nil {
+				t.Fatalf("Parse(%q) = %v", tt.current, err)
+			}
+			next, err := Next(cur, tt.level, tt.preid)
+			if err != nil {
+				t.Fatalf("Next(%q, %q, %q) = %v", tt.current, tt.level, tt.preid, err)
+			}
+			if got := next.String(); got != tt.want {
+				t.Errorf("Next(%q, %q, %q) = %q, want %q", tt.current, tt.level, tt.preid, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestNextInvalid(t *testing.T) {
+	cur, _ := Parse("1.2.3")
+	for _, tt := range []struct {
+		level string
+		preid string
+	}{
+		{"preview", ""},
+		{"", "beta rc"},
+		{"", "beta+1"},
+	} {
+		if _, err := Next(cur, tt.level, tt.preid); err == nil {
+			t.Errorf("Next(%q, %q) expected error, got nil", tt.level, tt.preid)
+		}
+	}
+}
+
+func TestParseInvalid(t *testing.T) {
+	for _, s := range []string{"", "1.2", "1.2.3.4", "1.2.3+build", "1.2.x", "v1.2.3", "1.2.3-beta.foo"} {
+		if _, err := Parse(s); err == nil {
+			t.Errorf("Parse(%q) expected error, got nil", s)
+		}
+	}
+}
+
+func TestReplaceVersion(t *testing.T) {
+	content := "{\n  \"name\": \"@starter/web\",\n  \"version\": \"0.0.0\",\n  \"versionAlias\": \"1.0.0\"\n}\n"
+	got, err := ReplaceVersion(content, "0.0.1-beta.0")
+	if err != nil {
+		t.Fatalf("ReplaceVersion: %v", err)
+	}
+	want := "{\n  \"name\": \"@starter/web\",\n  \"version\": \"0.0.1-beta.0\",\n  \"versionAlias\": \"1.0.0\"\n}\n"
+	if got != want {
+		t.Errorf("ReplaceVersion() =\n%q\nwant\n%q", got, want)
+	}
+	if _, err := ReplaceVersion("{\n  \"version\": \"invalid\"\n}", "0.0.1"); err == nil {
+		t.Error("ReplaceVersion with invalid version expected error, got nil")
+	}
+	if _, err := ReplaceVersion("{}", "0.0.1"); err == nil {
+		t.Error("ReplaceVersion without version field expected error, got nil")
+	}
+}

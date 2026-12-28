@@ -27,10 +27,13 @@ func newRootCmd() *cobra.Command {
 		},
 	}
 	root.SetVersionTemplate("{{with .Name}}{{printf \"%s \" .}}{{end}}{{printf \"version %s\" .Version}}\n")
+	root.PersistentFlags().StringP("dir", "C", ".", viper.GetString("flags.dir"))
+	root.PersistentFlags().BoolP("verbose", "V", false, viper.GetString("flags.verbose"))
+	root.AddCommand(newBumpCmd())
 	return root
 }
 
-var rootCmd = newRootCmd()
+var rootCmd *cobra.Command
 
 // Execute runs the root command. It is called by main.main().
 func Execute() {
@@ -45,5 +48,5 @@ func init() {
 		fmt.Fprintln(os.Stderr, "Error reading config:", err)
 		os.Exit(1)
 	}
-	rootCmd.Short = viper.GetString("app.description")
+	rootCmd = newRootCmd()
 }

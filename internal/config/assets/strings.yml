@@ -14,3 +14,15 @@ app:
   description: "Reusable Go CLI for project tasks, releases, and daemon lifecycle."
 version:
   help: "Show the version of the application (from nested yaml)"
+flags:
+  dir: "Project root directory"
+  verbose: "Enable verbose output"
+commands:
+  bump:
+    short: "Bump the client version in apps/web/package.json"
+    long: |
+      Increment the version in apps/web/package.json using pure Go (no npm/node required).
+      The release level may be given as an argument or via --level (patch, minor, major).
+      Use --preid to create or advance a prerelease version such as 0.0.1-beta.0.
+    level: "Release level: patch, minor, or major (default: patch)"
+    preid: "Prerelease identifier, e.g. beta or rc"
