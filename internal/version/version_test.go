@@ -83,3 +83,57 @@ func TestReplaceVersion(t *testing.T) {
 		t.Error("ReplaceVersion without version field expected error, got nil")
 	}
 }
+
+func TestPackageJSONTopLevelVersion(t *testing.T) {
+	content := "{\r\n" +
+		"  \"scripts\": { \"version\": \"9.9.9\" },\r\n" +
+		"  \"dependencies\": { \"pkg\": { \"version\": \"3.2.1\" } },\r\n" +
+		"  \"description\": \"text with \\\"version\\\": \\\"8.8.8\\\"\",\r\n" +
+		"  \"name\": \"@starter/web\",\r\n" +
+		"  \"version\": \"1.2.3\",\r\n" +
+		"  \"license\": \"MIT\"\r\n" +
+		"}"
+	cur, err := Current(content)
+	if err != nil {
+		t.Fatalf("Current: %v", err)
+	}
+	if got := cur.String(); got != "1.2.3" {
+		t.Errorf("Current() = %q, want %q", got, "1.2.3")
+	}
+	want := "{\r\n" +
+		"  \"scripts\": { \"version\": \"9.9.9\" },\r\n" +
+		"  \"dependencies\": { \"pkg\": { \"version\": \"3.2.1\" } },\r\n" +
+		"  \"description\": \"text with \\\"version\\\": \\\"8.8.8\\\"\",\r\n" +
+		"  \"name\": \"@starter/web\",\r\n" +
+		"  \"version\": \"1.2.4-beta.0\",\r\n" +
+		"  \"license\": \"MIT\"\r\n" +
+		"}"
+	got, err := ReplaceVersion(content, "1.2.4-beta.0")
+	if err != nil {
+		t.Fatalf("ReplaceVersion: %v", err)
+	}
+	if got != want {
+		t.Errorf("ReplaceVersion() =\n%q\nwant\n%q", got, want)
+	}
+}
+
+func TestPackageJSONInvalid(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		content string
+	}{
+		{"null version", `{"version": null}`},
+		{"nested only", `{"dependencies": {"pkg": {"version": "1.0.0"}}}`},
+		{"invalid json", `{"version": `},
+		{"not object", `["1.0.0"]`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := Current(tt.content); err == nil {
+				t.Error("Current expected error, got nil")
+			}
+			if _, err := ReplaceVersion(tt.content, "1.0.0"); err == nil {
+				t.Error("ReplaceVersion expected error, got nil")
+			}
+		})
+	}
+}

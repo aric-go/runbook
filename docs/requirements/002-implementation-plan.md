@@ -19,8 +19,8 @@
 
 | 约定项 | 固定值 | 可覆盖方式 |
 |---|---|---|
-| 项目根定位 | 从当前工作目录向上查找同时含 `package.json`、`apps/web/package.json`、`apps/server/` 的目录 | `-C/--dir` 全局 flag 指定工作目录 |
-| 版本号文件 | `apps/web/package.json` 的 `version`（应用版本唯一来源） | 无 |
+| `bump` 工作目录 | 当前目录的 `package.json` 顶层 `version`；不向上查找，不假定任何 workspace 布局 | `-C/--dir` 全局 flag 指定目录 |
+| 项目根定位（服务命令，Phase 2 起） | 从当前工作目录向上查找同时含 `package.json`、`apps/web/package.json`、`apps/server/` 的目录 | `-C/--dir` 全局 flag 指定工作目录 |
 | 后端工作目录与启动命令 | `apps/server` 下 `bun src/index.ts` | 无 |
 | 环境切换 | `--prod` 设 `NODE_ENV=production`（Bun 自动加载 `.env.production`）；默认 `development` 加载 `.env` | `-e/--env` |
 | 后端端口 | `3300` | `-p/--port` |
@@ -29,7 +29,7 @@
 | 开发启动 | 根 `package.json` 的 `bun run dev`（内部并行拉起前后端） | 无 |
 | 停止策略 | `SIGTERM` → 500ms 宽限 → `SIGKILL` 兜底 → 删 PID | `--grace` |
 
-**适用边界**：只服务这一套固定结构的项目；结构不同的项目不强行兼容，也不为此预留配置层。少量运行期差异通过命令行 flag 覆盖。
+**适用边界**：服务命令只服务这一套固定结构的项目，结构不同的项目不强行兼容，也不为此预留配置层；`bump` 则通用于任何含顶层 `version` 的 `package.json`。少量运行期差异通过命令行 flag 覆盖。
 
 ---
 
@@ -50,9 +50,9 @@ runbook bump patch --preid rc     # 指定级别 + 预发布标识
 Flag：`-l/--level`（`patch` | `minor` | `major`，也可作为位置参数传入，不传时按默认 patch 语义处理）、`-p/--preid <id>`（预发布标识，如 `beta`、`rc`）。
 
 执行流程：
-1. 定位项目根，读取 `apps/web/package.json`。
-2. 用正则匹配首个 `"version"\s*:\s*"(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?"`，按级别与 `--preid` 计算下一个版本。
-3. 仅替换该 `version` 字面量，写回文件（保留其余内容与格式不变）。
+1. 读取 `-C/--dir`（默认当前目录）下的 `package.json`，不做向上查找。
+2. 用 JSON 解码器定位**顶层** `version` 字符串值的字节区间，按级别与 `--preid` 计算下一个版本；嵌套对象中的 `version` 字段一律忽略。
+3. 仅替换该值的字节区间并写回文件，**key 顺序、缩进、换行与其余所有字节原样保留**（不做 JSON 反序列化再序列化）。
 4. stdout **只输出新版本号**（如 `0.0.1`、`0.0.1-beta.0`），诊断信息走 stderr。
 
 预发布递增规则（与 `npm version --preid` 对齐）：
@@ -73,7 +73,7 @@ Flag：`-l/--level`（`patch` | `minor` | `major`，也可作为位置参数传�
 关键约束：
 - 不调用 npm / node / bun，只用 Go 标准库；无外部运行时依赖。
 - 不打 git tag、不自动 commit（保持与现有 `bin/bump-version` 相同的 stdout 契约，供上层脚本直接捕获）。
-- 非法级别、非法 preid（含空格或非法字符）、找不到文件、version 缺失或格式不合法时明确报错并以非零码退出，不产生半写入。
+- 非法级别、非法 preid（含空格或非法字符）、找不到文件、顶层 `version` 缺失或格式不合法时明确报错并以非零码退出，不产生半写入。
 - 支持 `major.minor.patch` 及预发布后缀 `-<preid>.<n>`，不处理 build 元数据（`+build`）。
 
 > 说明：样本项目 `konstaui-bun-starter` 目前用 `npm version ... --workspaces=false` 实现 bump；`runbook` 用纯 Go 实现是为了满足「无 npm 场景」这一独立要求，两者不冲突。
@@ -135,8 +135,8 @@ cmd/
   bump.go dev.go start.go down.go logs.go
 internal/
   config/           # 现状不变：InitConfig() + embed strings.yml
-  project/          # 向上查找项目根，提供固定约定路径常量
-  version/          # 纯 Go semver 解析、递增、原位替换（唯一表驱动测试模块）
+  project/          # 解析工作目录，提供 package.json 路径常量
+  version/          # 顶层 version 字节定位、semver 解析与递增、原位替换（唯一表驱动测试模块）
   proc/             # PID 文件读写、后台启动、信号停止、健康轮询、日志跟踪
 ```
 
@@ -148,7 +148,7 @@ internal/
 
 | 阶段 | 内容 | 验收标准 |
 |---|---|---|
-| **Phase 1：`bump` 垂直切片** | `internal/project`、`internal/version`、`cmd/bump.go`、文案与帮助 | 表驱动测试覆盖 patch/minor/major/`--preid`/非法输入；在 PATH 中去掉 npm/node/bun 仍能成功 bump；stdout 纯版本号、文件仅 version 行变化 |
+| **Phase 1：`bump` 垂直切片** | `internal/project`、`internal/version`、`cmd/bump.go`、文案与帮助 | 表驱动测试覆盖 patch/minor/major/`--preid`/非法输入、嵌套 version 与 key 顺序保留；在 PATH 中去掉 npm/node/bun 仍能成功 bump；stdout 纯版本号、文件仅顶层 version 字面量变化 |
 | **Phase 2：服务生命周期** | `internal/proc`、`cmd/start.go`、`cmd/down.go`、`cmd/logs.go` | 在 `konstaui-bun-starter` 中 `start` / `down` / `logs` 与 `just up` / `down` / `logs` 行为对齐；幂等启动、陈旧 PID 清理、启动失败回滚、SIGKILL 兜底均验证通过 |
 | **Phase 3：`dev` 与收尾** | `cmd/dev.go`、信号转发、在 1~2 个真实项目跑通、同步 `README.md` 与 `__sites__/index.md` | Ctrl-C 整组退出；`go test ./...` 与 `just macos-build` 通过 |
 
@@ -170,7 +170,7 @@ internal/
 
 | 现有命令 | runbook 命令 |
 |---|---|
-| `just bump [level]` | `runbook bump [level]` |
+| `just bump [level]` | `cd apps/web && runbook bump [level]` 或 `runbook -C apps/web bump [level]` |
 | `just dev` / `d` | `runbook dev` / `d` |
 | `just up [prod]` | `runbook start` / `up` `[--prod]` |
 | `just down` / `dw` | `runbook down` / `dw` |
@@ -180,4 +180,4 @@ internal/
 
 ## 8. 下一步
 
-从 **Phase 1** 开始：实现 `internal/project`、`internal/version` 与 `cmd/bump.go`，并在 `konstaui-bun-starter` 上验证「无 npm 环境下 bump 成功且只改 version 一行」。
+Phase 1（`bump`）已完成并验证：无 npm/node/bun 环境下可运行、顶层 version 原位替换且不改变 key 顺序。下一步进入 **Phase 2**：实现 `start` / `down` / `logs` 服务生命周期命令。

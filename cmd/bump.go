@@ -31,22 +31,22 @@ func newBumpCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			root, err := project.FindRoot(dir)
+			workDir, err := project.Dir(dir)
 			if err != nil {
 				return err
 			}
-			file := filepath.Join(root, project.WebPackageJSON)
+			file := filepath.Join(workDir, project.PackageJSON)
 			info, err := os.Stat(file)
 			if err != nil {
-				return fmt.Errorf("stat %s: %w", project.WebPackageJSON, err)
+				return fmt.Errorf("stat %s: %w", project.PackageJSON, err)
 			}
 			data, err := os.ReadFile(file)
 			if err != nil {
-				return fmt.Errorf("read %s: %w", project.WebPackageJSON, err)
+				return fmt.Errorf("read %s: %w", project.PackageJSON, err)
 			}
 			cur, err := ver.Current(string(data))
 			if err != nil {
-				return fmt.Errorf("%s: %w", project.WebPackageJSON, err)
+				return fmt.Errorf("%s: %w", project.PackageJSON, err)
 			}
 			next, err := ver.Next(cur, level, preid)
 			if err != nil {
@@ -54,14 +54,14 @@ func newBumpCmd() *cobra.Command {
 			}
 			updated, err := ver.ReplaceVersion(string(data), next.String())
 			if err != nil {
-				return fmt.Errorf("%s: %w", project.WebPackageJSON, err)
+				return fmt.Errorf("%s: %w", project.PackageJSON, err)
 			}
 			if err := os.WriteFile(file, []byte(updated), info.Mode().Perm()); err != nil {
-				return fmt.Errorf("write %s: %w", project.WebPackageJSON, err)
+				return fmt.Errorf("write %s: %w", project.PackageJSON, err)
 			}
 			verbose, _ := cmd.Flags().GetBool("verbose")
 			if verbose {
-				fmt.Fprintf(cmd.ErrOrStderr(), "[bump] %s -> %s (%s)\n", cur, next, project.WebPackageJSON)
+				fmt.Fprintf(cmd.ErrOrStderr(), "[bump] %s -> %s (%s)\n", cur, next, project.PackageJSON)
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), next.String())
 			return nil

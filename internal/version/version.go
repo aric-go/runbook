@@ -1,6 +1,7 @@
 package version
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -8,9 +9,8 @@ import (
 )
 
 var (
-	semverRe       = regexp.MustCompile(`^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$`)
-	preidRe        = regexp.MustCompile(`^[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*$`)
-	versionFieldRe = regexp.MustCompile(`("version"\s*:\s*")([^"]*)(")`)
+	semverRe = regexp.MustCompile(`^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$`)
+	preidRe  = regexp.MustCompile(`^[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*$`)
 )
 
 // Version is a semantic version with optional prerelease identifier and number.
@@ -131,24 +131,28 @@ func Next(cur Version, level, preid string) (Version, error) {
 	return next, nil
 }
 
-// Current extracts the first "version" string field from a package.json document.
+// Current extracts the top-level "version" string field from a package.json document.
 func Current(content string) (Version, error) {
-	loc := versionFieldRe.FindStringSubmatchIndex(content)
-	if loc == nil {
-		return Version{}, fmt.Errorf(`no "version" field found`)
+	_, _, value, err := locateVersion([]byte(content))
+	if err != nil {
+		return Version{}, err
 	}
-	return Parse(content[loc[4]:loc[5]])
+	return Parse(value)
 }
 
-// ReplaceVersion replaces only the value of the first "version" string field,
-// preserving the rest of the document byte-for-byte.
+// ReplaceVersion replaces only the value of the top-level "version" string
+// field, preserving key order, indentation and every other byte verbatim.
 func ReplaceVersion(content, next string) (string, error) {
-	loc := versionFieldRe.FindStringSubmatchIndex(content)
-	if loc == nil {
-		return "", fmt.Errorf(`no "version" field found`)
-	}
-	if _, err := Parse(content[loc[4]:loc[5]]); err != nil {
+	start, end, value, err := locateVersion([]byte(content))
+	if err != nil {
 		return "", err
 	}
-	return content[:loc[4]] + next + content[loc[5]:], nil
+	if _, err := Parse(value); err != nil {
+		return "", err
+	}
+	quoted, err := json.Marshal(next)
+	if err != nil {
+		return "", err
+	}
+	return content[:start] + string(quoted) + content[end:], nil
 }
