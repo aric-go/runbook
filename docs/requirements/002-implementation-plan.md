@@ -40,22 +40,41 @@
 ### 3.1 `bump`（别名 `bv`）—— 核心命令，纯 Go 实现
 
 ```sh
-runbook bump              # patch +1（默认），如 0.0.0 -> 0.0.1
-runbook bump minor        # minor +1，patch 归零
-runbook bump major        # major +1，minor/patch 归零
+runbook bump                      # patch +1（默认），如 0.0.0 -> 0.0.1
+runbook bump minor                # minor +1，patch 归零
+runbook bump major                # major +1，minor/patch 归零
+runbook bump --preid beta         # 预发布递增，如 0.0.0 -> 0.0.1-beta.0
+runbook bump patch --preid rc     # 指定级别 + 预发布标识
 ```
+
+Flag：`-l/--level`（`patch` | `minor` | `major`，默认 `patch`）、`-p/--preid <id>`（预发布标识，如 `beta`、`rc`）。
 
 执行流程：
 1. 定位项目根，读取 `apps/web/package.json`。
-2. 用正则匹配首个 `"version"\s*:\s*"(\d+)\.(\d+)\.(\d+)"`，按级别递增并将低位归零。
+2. 用正则匹配首个 `"version"\s*:\s*"(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?"`，按级别与 `--preid` 计算下一个版本。
 3. 仅替换该 `version` 字面量，写回文件（保留其余内容与格式不变）。
-4. stdout **只输出新版本号**（如 `0.0.1`），诊断信息走 stderr。
+4. stdout **只输出新版本号**（如 `0.0.1`、`0.0.1-beta.0`），诊断信息走 stderr。
+
+预发布递增规则（与 `npm version --preid` 对齐）：
+
+| 当前版本 | 命令 | 结果 |
+|---|---|---|
+| `1.2.3` | `bump --preid beta` | `1.2.4-beta.0`（按默认 patch 位 +1 并进入预发布） |
+| `1.2.3` | `bump minor --preid beta` | `1.3.0-beta.0`（minor 递增，patch 归零） |
+| `1.2.3` | `bump major --preid rc` | `2.0.0-rc.0`（major 递增，minor/patch 归零） |
+| `1.2.4-beta.0` | `bump --preid beta` | `1.2.4-beta.1`（同 preid，序号 +1） |
+| `1.2.4-beta.1` | `bump --preid rc` | `1.2.4-rc.0`（preid 变化，序号归零） |
+| `1.2.4-beta.1` | `bump --preid beta` | `1.2.5-beta.0`（显式 patch 级别时先升 patch 位，序号归零） |
+| `1.2.4-beta.1` | `bump`（不带 preid） | `1.2.4`（退出预发布，不再额外 +1） |
+| `1.2.4-beta.1` | `bump minor` | `1.3.0` |
+
+规则概括：指定 `minor` / `major` 或显式 `patch` 时先按级别递增并归零低位、预发布序号从 `0` 开始；仅传 `--preid`（不传级别）时，若当前已是同 preid 的预发布则序号 +1，否则按 patch +1 并进入预发布。
 
 关键约束：
 - 不调用 npm / node / bun，只用 Go 标准库；无外部运行时依赖。
 - 不打 git tag、不自动 commit（保持与现有 `bin/bump-version` 相同的 stdout 契约，供上层脚本直接捕获）。
-- 非法级别、找不到文件、version 缺失或格式不合法时明确报错并以非零码退出，不产生半写入。
-- 仅支持三段语义化版本 `major.minor.patch`，不处理 prerelease / build 元数据。
+- 非法级别、非法 preid（含空格或非法字符）、找不到文件、version 缺失或格式不合法时明确报错并以非零码退出，不产生半写入。
+- 支持 `major.minor.patch` 及预发布后缀 `-<preid>.<n>`，不处理 build 元数据（`+build`）。
 
 > 说明：样本项目 `konstaui-bun-starter` 目前用 `npm version ... --workspaces=false` 实现 bump；`runbook` 用纯 Go 实现是为了满足「无 npm 场景」这一独立要求，两者不冲突。
 
@@ -129,7 +148,7 @@ internal/
 
 | 阶段 | 内容 | 验收标准 |
 |---|---|---|
-| **Phase 1：`bump` 垂直切片** | `internal/project`、`internal/version`、`cmd/bump.go`、文案与帮助 | 表驱动测试覆盖 patch/minor/major/非法输入；在 PATH 中去掉 npm/node/bun 仍能成功 bump；stdout 纯版本号、文件仅 version 行变化 |
+| **Phase 1：`bump` 垂直切片** | `internal/project`、`internal/version`、`cmd/bump.go`、文案与帮助 | 表驱动测试覆盖 patch/minor/major/`--preid`/非法输入；在 PATH 中去掉 npm/node/bun 仍能成功 bump；stdout 纯版本号、文件仅 version 行变化 |
 | **Phase 2：服务生命周期** | `internal/proc`、`cmd/start.go`、`cmd/down.go`、`cmd/logs.go` | 在 `konstaui-bun-starter` 中 `start` / `down` / `logs` 与 `just up` / `down` / `logs` 行为对齐；幂等启动、陈旧 PID 清理、启动失败回滚、SIGKILL 兜底均验证通过 |
 | **Phase 3：`dev` 与收尾** | `cmd/dev.go`、信号转发、在 1~2 个真实项目跑通、同步 `README.md` 与 `__sites__/index.md` | Ctrl-C 整组退出；`go test ./...` 与 `just macos-build` 通过 |
 
@@ -140,7 +159,7 @@ internal/
 | 事项 | 说明与对策 |
 |---|---|
 | 零配置的代价 | 目录结构与启动命令被写死；若后续出现结构不同的项目，再评估是否引入配置，本期不做预留 |
-| 纯 Go bump vs `npm version` | 换来零 Node 依赖、不重写整个 JSON、输出可控；代价是只支持三段数字版本，且需自行维护版本号正则 |
+| 纯 Go bump vs `npm version` | 换来零 Node 依赖、不重写整个 JSON、输出可控；代价是需自行维护含 `--preid` 预发布规则的版本号解析与递增逻辑（重点靠表驱动测试覆盖） |
 | Unix 信号与进程组 | 用 `Setsid` 脱离终端，`SIGTERM` + 宽限期 + `SIGKILL` 兜底；仅按 PID 文件管理单实例 |
 | 跨平台 | Windows 仅保证编译通过，`start` / `down` / `dev` 在不支持的平台返回明确错误 |
 | 与仓库自身 `justfile` 的关系 | `runbook` 仓库继续用 `justfile` 构建自己；两者职责独立，不互相调用 |
