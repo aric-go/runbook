@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -9,6 +10,11 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
+
+// ExitError propagates a child process exit code without printing an extra error.
+type ExitError struct{ Code int }
+
+func (e ExitError) Error() string { return fmt.Sprintf("exit status %d", e.Code) }
 
 // version is injected at build time via -ldflags "-X cmd.version=<ver>".
 var version = "1.0.0"
@@ -31,6 +37,7 @@ func newRootCmd() *cobra.Command {
 	root.PersistentFlags().BoolP("verbose", "V", false, viper.GetString("flags.verbose"))
 	root.AddCommand(newBumpCmd())
 	root.AddCommand(newStartCmd())
+	root.AddCommand(newDevCmd())
 	return root
 }
 
@@ -39,6 +46,10 @@ var rootCmd *cobra.Command
 // Execute runs the root command. It is called by main.main().
 func Execute() {
 	if err := rootCmd.Execute(); err != nil {
+		var ee ExitError
+		if errors.As(err, &ee) {
+			os.Exit(ee.Code)
+		}
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

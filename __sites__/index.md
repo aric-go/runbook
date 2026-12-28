@@ -5,7 +5,7 @@ description: 'Reusable Go CLI for project tasks, releases, and daemon lifecycle.
 
 # runbook
 
-零配置、单二进制的 Go CLI，用固定约定收敛跨项目重复的任务命令。当前已实现 `bump`（纯 Go 版本号递增，无需 npm / node / bun），后续将补齐 `dev` / `start` / `down` / `logs`。
+零配置、单二进制的 Go CLI，用固定约定收敛跨项目重复的任务命令。当前已实现 `dev`（前台开发）、`start`（后台启动）与 `bump`（纯 Go 版本号递增，无需 npm / node / bun），后续将补齐 `down` / `logs`。
 
 ## 安装
 
@@ -15,6 +15,21 @@ just macos-build && just macos-link   # 构建并软链到 /usr/local/bin
 just macos-build
 ./dist/runbook --help
 ```
+
+## dev（别名 d）
+
+从当前目录（或 `-c/--cwd`）向上定位 Bun workspace 项目根（需含 `package.json`、`apps/web/package.json`、`apps/server/`），在根目录下前台执行 `bun run dev`（即根 `package.json` 的 `dev` 脚本）：
+
+- 子进程置于独立进程组（`Setpgid`），`SIGINT` / `SIGTERM` 转发给整个进程组，2s 后仍存活则 `SIGKILL` 兜底；Ctrl-C 时前后端一起退出。
+- stdout / stderr 与退出码原样透传；被信号终止时返回 `128 + 信号值`（如 `SIGINT` → `130`）。
+
+```sh
+runbook dev              # 前台启动开发环境
+runbook d                # 别名
+runbook -c apps/web dev  # 从子目录定位项目根
+```
+
+无需额外 flag，仅使用全局 `-c/--cwd` 与 `-V/--verbose`（`-V` 输出子进程 PID 与项目根到 stderr）。
 
 ## bump（别名 bv）
 

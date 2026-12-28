@@ -37,3 +37,9 @@ commands:
     env: "NODE_ENV value"
     health_path: "Health check path"
     timeout: "Health check timeout, e.g. 10s"
+  dev:
+    short: "Run bun run dev in the foreground"
+    long: |
+      Locate the project root and run the root package.json "dev" script (bun run dev) in the foreground.
+      SIGINT / SIGTERM are forwarded to the whole child process group, with SIGKILL as a fallback.
+      The child's stdout, stderr and exit code are passed through unchanged.

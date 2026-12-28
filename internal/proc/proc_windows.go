@@ -4,6 +4,7 @@ package proc
 
 import (
 	"errors"
+	"os"
 	"os/exec"
 )
 
@@ -14,6 +15,28 @@ func setDetached(cmd *exec.Cmd) error {
 	return errors.New("background start is not supported on Windows")
 }
 
+// SetProcessGroup is a no-op on Windows; process group signals are Unix-only.
+func SetProcessGroup(cmd *exec.Cmd) error { return nil }
+
+func SignalGroup(pid int, sig os.Signal) error {
+	return errors.New("signal forwarding is not supported on Windows")
+}
+
+func KillGroup(pid int) error {
+	return errors.New("process group control is not supported on Windows")
+}
+
 func killForce(pid int) error {
 	return errors.New("process control is not supported on Windows")
+}
+
+func ChildExitCode(err error) int {
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) {
+		return -1
+	}
+	if code := ee.ExitCode(); code >= 0 {
+		return code
+	}
+	return 1
 }

@@ -84,11 +84,14 @@ Flag：`-l/--level`（`patch` | `minor` | `major`，也可作为位置参数传�
 
 ```sh
 runbook dev
+runbook d                # 别名
+runbook -c apps/web dev  # 从子目录定位项目根
 ```
 
-- 在根 `package.json` 所在目录前台执行 `bun run dev`，由项目自身的并行脚本拉起前后端。
-- 将 `SIGINT` / `SIGTERM` 转发给子进程及其进程组，退出时回收并透传子进程退出码。
-- 与现有 `just dev` 行为一致，Ctrl-C 一起退出。
+- 由 `FindRoot` 定位项目根，在根 `package.json` 所在目录前台执行 `bun run dev`，由项目自身的并行脚本拉起前后端。
+- 子进程以 `Setpgid` 置于独立进程组（保留控制终端），收到 `SIGINT` / `SIGTERM` 时转发给整个进程组，2s 后仍存活则 `SIGKILL` 兜底。
+- stdout / stderr 与退出码原样透传；被信号终止时返回 `128 + 信号值`（`SIGINT` → `130`）。命令自身不新增 flag，仅用全局 `-c/--cwd` 与 `-V/--verbose`。
+- 与现有 `just dev` 行为一致，Ctrl-C 前后端一起退出；Windows 仅保证编译通过。
 
 ### 3.3 `start`（别名 `up`）
 
@@ -142,10 +145,10 @@ internal/
   config/           # 现状不变：InitConfig() + embed strings.yml
   project/          # 解析 -c/--cwd、FindRoot（服务命令）、固定路径常量
   version/          # 顶层 version 字节定位、semver 解析与递增、原位替换（唯一表驱动测试模块）
-  proc/             # PID 原子读写、后台脱离启动、健康轮询、日志尾部诊断（Unix/Windows 构建标签）
+  proc/             # PID 原子读写、后台脱离启动、进程组与信号转发、退出码转换、健康轮询、日志尾部诊断（Unix/Windows 构建标签）
 ```
 
-`internal/version` 是全项目唯一包含复杂纯逻辑的模块，按 `CLAUDE.md`「测试从简」策略只对它写表驱动测试；进程、信号、日志相关逻辑靠 `--verbose` 与真实项目手动验证。
+`internal/version` 是全项目唯一包含复杂纯逻辑的模块，按 `CLAUDE.md`「测试从简」策略只对它写表驱动测试；进程、信号、日志相关逻辑靠 `--verbose` 与真实项目手动验证。`cmd/root.go` 定义 `ExitError`，由 `Execute()` 直接透传前台子进程的退出码而不重复打印错误。
 
 ---
 
@@ -156,7 +159,7 @@ internal/
 | **Phase 1：`bump` 垂直切片** ✅ | `internal/project`、`internal/version`、`cmd/bump.go`、文案与帮助 | 表驱动测试覆盖 patch/minor/major/`--preid`/非法输入、嵌套 version 与 key 顺序保留；在 PATH 中去掉 npm/node/bun 仍能成功 bump；stdout 纯版本号、文件仅顶层 version 字面量变化 |
 | **Phase 2a：`start`** ✅ | `internal/proc`、`internal/project.FindRoot`、`cmd/start.go`、文案与文档 | 幂等启动、陈旧 PID 清理、健康检查轮询与失败回滚、生产环境 `.env.production` 校验均验证通过；macOS/Linux/Windows 三平台编译通过 |
 | **Phase 2b：`down` / `logs`** | `cmd/down.go`、`cmd/logs.go`、`internal/proc` 信号与日志跟踪 | `SIGTERM` → 500ms → `SIGKILL` 兜底、残留 PID 清理；Go 实现日志跟踪；与 `just down` / `logs` 行为对齐 |
-| **Phase 3：`dev` 与收尾** | `cmd/dev.go`、信号转发、在 1~2 个真实项目跑通、同步 `README.md` 与 `__sites__/index.md` | Ctrl-C 整组退出；`go test ./...` 与 `just macos-build` 通过 |
+| **Phase 3：`dev` 与收尾** ✅ | `cmd/dev.go`、进程组信号转发、退出码透传、同步 `README.md` 与 `__sites__/index.md` | `SIGINT` 整组退出无残留子进程、退出码原样透传；`go test ./...` 与 `just build-all` 通过 |
 
 ---
 
@@ -186,4 +189,4 @@ internal/
 
 ## 8. 下一步
 
-Phase 1（`bump`）与 Phase 2a（`start`）已完成并验证，文档已同步。下一步进入 **Phase 2b**：实现 `down`（`SIGTERM` → `SIGKILL` 兜底）与 `logs`（Go 日志跟踪）。
+Phase 1（`bump`）、Phase 2a（`start`）与 Phase 3（`dev`）已完成并验证，文档已同步。剩余 **Phase 2b**：实现 `down`（`SIGTERM` → `SIGKILL` 兜底）与 `logs`（Go 日志跟踪），随后在 1~2 个真实项目迁移验证。

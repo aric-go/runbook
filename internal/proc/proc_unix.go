@@ -4,6 +4,8 @@ package proc
 
 import (
 	"errors"
+	"fmt"
+	"os"
 	"os/exec"
 	"syscall"
 )
@@ -19,6 +21,43 @@ func setDetached(cmd *exec.Cmd) error {
 	return nil
 }
 
+// SetProcessGroup puts a foreground child in its own process group (keeping the
+// controlling terminal) so signals can be forwarded to the entire process tree.
+func SetProcessGroup(cmd *exec.Cmd) error {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	return nil
+}
+
+// SignalGroup sends sig to every process in the group led by pid.
+func SignalGroup(pid int, sig os.Signal) error {
+	s, ok := sig.(syscall.Signal)
+	if !ok {
+		return fmt.Errorf("unsupported signal %v", sig)
+	}
+	return syscall.Kill(-pid, s)
+}
+
+// KillGroup force-kills every process in the group led by pid.
+func KillGroup(pid int) error {
+	return syscall.Kill(-pid, syscall.SIGKILL)
+}
+
 func killForce(pid int) error {
 	return syscall.Kill(pid, syscall.SIGKILL)
+}
+
+// ChildExitCode returns the child's exit code, or 128+signal when terminated
+// by a signal, or -1 when err is not an ExitError.
+func ChildExitCode(err error) int {
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) {
+		return -1
+	}
+	if code := ee.ExitCode(); code >= 0 {
+		return code
+	}
+	if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+		return 128 + int(ws.Signal())
+	}
+	return 1
 }
