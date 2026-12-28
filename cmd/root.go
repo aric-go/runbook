@@ -22,9 +22,11 @@ var version = "1.0.0"
 
 func newRootCmd() *cobra.Command {
 	root := &cobra.Command{
-		Use:     "runbook",
-		Short:   viper.GetString("app.description"),
-		Version: version,
+		Use:           "runbook",
+		Short:         viper.GetString("app.description"),
+		Version:       version,
+		SilenceErrors: true,
+		SilenceUsage:  true,
 		Run: func(cmd *cobra.Command, args []string) {
 			if banner := viper.GetString("app.banner"); banner != "" {
 				fmt.Fprintf(cmd.OutOrStdout(), "%s\n", banner)
@@ -41,6 +43,7 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(newStartCmd())
 	root.AddCommand(newDownCmd())
 	root.AddCommand(newDevCmd())
+	root.AddCommand(newLogsCmd())
 	return root
 }
 

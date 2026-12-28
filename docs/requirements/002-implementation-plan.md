@@ -127,12 +127,16 @@ Flag：`-g/--grace`（宽限期，默认 `500ms`）。
 ### 3.5 `logs`（别名 `l`）
 
 ```sh
-runbook logs              # 跟踪 .run/server.log
-runbook logs -n 200       # 先看最近 200 行再跟踪
+runbook logs              # 跟踪 .run/server.log（先输出最近 100 行）
+runbook l -n 200          # 别名 + 先看最近 200 行再跟踪
+runbook logs -n 0         # 只跟踪新增内容
 ```
 
-- 用 Go 标准库读取并持续跟踪 `.run/server.log`（不依赖 `tail` 命令），输出最近 N 行（默认 100），收到 `SIGINT` 时干净退出。
-- 文件不存在时给出明确提示而非静默退出。
+Flag：`-n/--lines`（初始行数，默认 `100`，校验非负）。
+
+- `internal/proc.Follow` 用 Go 标准库读取并持续轮询 `.run/server.log`（不依赖 `tail` 命令），正确处理不完整尾行与日志截断/轮转；`SIGINT` / `SIGTERM` 时干净退出。
+- 文件不存在时给出明确提示（含路径与「先启动服务」提示）而非静默退出。
+- 根命令设 `SilenceErrors` / `SilenceUsage`，由 `Execute()` 统一把错误打印到 stderr，避免 Cobra 重复输出错误与 Usage；根帮助模板自动显示 `[alias: ...]`。
 
 ---
 
@@ -162,7 +166,7 @@ internal/
 | **Phase 1：`bump` 垂直切片** ✅ | `internal/project`、`internal/version`、`cmd/bump.go`、文案与帮助 | 表驱动测试覆盖 patch/minor/major/`--preid`/非法输入、嵌套 version 与 key 顺序保留；在 PATH 中去掉 npm/node/bun 仍能成功 bump；stdout 纯版本号、文件仅顶层 version 字面量变化 |
 | **Phase 2a：`start`** ✅ | `internal/proc`、`internal/project.FindRoot`、`cmd/start.go`、文案与文档 | 幂等启动、陈旧 PID 清理、健康检查轮询与失败回滚、生产环境 `.env.production` 校验均验证通过；macOS/Linux/Windows 三平台编译通过 |
 | **Phase 2b：`down`** ✅ | `cmd/down.go`、`internal/proc.Stop` 与平台终止函数、文案与文档 | `SIGTERM` → 500ms → `SIGKILL` 兜底、残留 PID 清理；与 `just down` 行为对齐；三平台编译通过 |
-| **Phase 2c：`logs`** | `cmd/logs.go`、`internal/proc` 日志跟踪 | Go 实现日志跟踪，不依赖 `tail`；与 `just logs` 行为对齐 |
+| **Phase 2c：`logs`** ✅ | `cmd/logs.go`、`internal/proc.Follow`、文案与文档 | Go 实现日志跟踪，不依赖 `tail`；半行补全与信号退出均有回归测试；与 `just logs` 行为对齐 |
 | **Phase 3：`dev` 与收尾** ✅ | `cmd/dev.go`、进程组信号转发、退出码透传、同步 `README.md` 与 `__sites__/index.md` | `SIGINT` 整组退出无残留子进程、退出码原样透传；`go test ./...` 与 `just build-all` 通过 |
 
 ---
@@ -193,4 +197,4 @@ internal/
 
 ## 8. 下一步
 
-Phase 1（`bump`）、Phase 2a（`start`）、Phase 2b（`down`）与 Phase 3（`dev`）已完成并验证，文档已同步。剩余 **Phase 2c**：实现 `logs`（Go 日志跟踪），随后在 1~2 个真实项目迁移验证。
+全部 5 个命令（`bump` / `dev` / `start` / `down` / `logs`）均已实现并验证，文档已同步。下一步：在 1~2 个真实项目（如 `konstaui-bun-starter`）按 §7 迁移映射做端到端替换验证。

@@ -5,7 +5,7 @@ description: 'Reusable Go CLI for project tasks, releases, and daemon lifecycle.
 
 # runbook
 
-零配置、单二进制的 Go CLI，用固定约定收敛跨项目重复的任务命令。当前已实现 `dev`（前台开发）、`start` / `down`（后台服务生命周期）与 `bump`（纯 Go 版本号递增，无需 npm / node / bun），后续将补齐 `logs`。
+零配置、单二进制的 Go CLI，用固定约定收敛跨项目重复的任务命令。当前已实现 `dev`（前台开发）、`start` / `down` / `logs`（后台服务生命周期）与 `bump`（纯 Go 版本号递增，无需 npm / node / bun）。
 
 ## 安装
 
@@ -111,6 +111,23 @@ runbook dw -g 2s         # 别名 + 延长宽限期
 | Flag | 说明 |
 | --- | --- |
 | `-g, --grace <dur>` | `SIGTERM` 后等待退出的宽限期，默认 `500ms` |
+
+## logs（别名 l）
+
+纯 Go 跟踪 `.run/server.log`（不依赖 `tail`）：
+
+- 先输出最近 `-n/--lines` 行（默认 `100`），再持续轮询新增内容，正确处理不完整的尾行与日志截断/轮转。
+- `SIGINT` / `SIGTERM`（Ctrl-C）干净退出；日志文件不存在时明确报错并提示先启动服务。
+
+```sh
+runbook logs            # 跟踪日志，先输出最近 100 行
+runbook l -n 200        # 别名 + 先输出最近 200 行
+runbook logs -n 0       # 只跟踪新增内容
+```
+
+| Flag | 说明 |
+| --- | --- |
+| `-n, --lines <int>` | 初始输出的行数，默认 `100`；`0` 表示不输出历史行 |
 
 ## 根命令与构建
 

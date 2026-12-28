@@ -44,6 +44,12 @@ commands:
       fall back to SIGKILL after --grace, and remove the PID file.
       Missing or stale PID files are handled cleanly.
     grace: "Grace period after SIGTERM before SIGKILL, e.g. 500ms"
+  logs:
+    short: "Follow the background server log"
+    long: |
+      Print the last --lines lines of .run/server.log and keep following it using pure Go.
+      Ctrl-C (SIGINT) or SIGTERM exits cleanly.
+    lines: "Number of initial lines to print"
   dev:
     short: "Run bun run dev in the foreground"
     long: |

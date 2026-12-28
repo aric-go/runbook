@@ -63,10 +63,11 @@ cmd/bump.go                     bump 命令（别名 bv，纯 Go 读写当前目
 cmd/start.go                    start 命令（别名 up，后台启动 apps/server 并轮询健康）
 cmd/down.go                     down 命令（别名 dw，SIGTERM/SIGKILL 停止后台服务并清理 PID）
 cmd/dev.go                      dev 命令（别名 d，前台 bun run dev、进程组信号转发与退出码透传）
+cmd/logs.go                     logs 命令（别名 l，纯 Go 跟踪 .run/server.log）
 internal/config/config.go       InitConfig()，用 go:embed 读取 strings.yml
 internal/config/assets/strings.yml   banner / welcome / description 与命令文案
 internal/project/               解析 -c/--cwd、FindRoot 服务命令项目根、固定路径常量
-internal/proc/                  PID 原子读写、后台脱离启动、优雅停止与 SIGKILL 兜底、进程组信号转发、健康轮询、日志尾部诊断
+internal/proc/                  PID 原子读写、后台脱离启动、优雅停止与 SIGKILL 兜底、进程组信号转发、健康轮询、日志尾部诊断与持续跟踪
 internal/version/               顶层 version 字节定位、semver 递增、原位替换（含表驱动测试）
 justfile                         构建、运行、上传任务
 __sites__/index.md               单页文档站（Rspress）
