@@ -1,0 +1,13 @@
+{
+  "name": "runbook",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Reusable Go CLI for project tasks, releases, and daemon lifecycle.",
+  "license": "MIT",
+  "scripts": {
+    "release": "release-it",
+    "docs": "rspress dev __sites__ --base /runbook/",
+    "docs:build": "rspress build __sites__ --base /runbook/",
+    "docs:preview": "rspress preview __sites__ --base /runbook/"
+  }
+}
