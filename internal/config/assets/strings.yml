@@ -27,3 +27,13 @@ commands:
       Use --preid to create or advance a prerelease version such as 0.0.1-beta.0.
     level: "Release level: patch, minor, or major (default: patch)"
     preid: "Prerelease identifier, e.g. beta or rc"
+  start:
+    short: "Start the backend server in the background"
+    long: |
+      Start apps/server (bun src/index.ts) in the background using .run/server.pid and .run/server.log.
+      Polls /health until ready; on failure prints the last log lines and removes the PID.
+    prod_usage: "Use production environment (NODE_ENV=production)"
+    port: "Backend port"
+    env: "NODE_ENV value"
+    health_path: "Health check path"
+    timeout: "Health check timeout, e.g. 10s"

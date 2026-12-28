@@ -20,12 +20,12 @@
 | 约定项 | 固定值 | 可覆盖方式 |
 |---|---|---|
 | `bump` 工作目录 | 当前目录的 `package.json` 顶层 `version`；不向上查找，不假定任何 workspace 布局 | `-c/--cwd` 全局 flag 指定目录 |
-| 项目根定位（服务命令，Phase 2 起） | 从当前工作目录向上查找同时含 `package.json`、`apps/web/package.json`、`apps/server/` 的目录 | `-c/--cwd` 全局 flag 指定工作目录 |
+| 项目根定位（服务命令） | 从 `-c/--cwd` 向上查找同时含 `package.json`、`apps/web/package.json`、`apps/server/` 的目录 | `-c/--cwd` 全局 flag 指定起始目录 |
 | 后端工作目录与启动命令 | `apps/server` 下 `bun src/index.ts` | 无 |
-| 环境切换 | `--prod` 设 `NODE_ENV=production`（Bun 自动加载 `.env.production`）；默认 `development` 加载 `.env` | `-e/--env` |
+| 环境切换 | `--prod` 设 `NODE_ENV=production`（要求 `apps/server/.env.production` 存在）；默认 `development` 加载 `.env` | `-P/--prod`、`-e/--env` |
 | 后端端口 | `3300` | `-p/--port` |
 | 运行时目录 | `.run/`，PID 写 `.run/server.pid`，日志追加写 `.run/server.log` | 无 |
-| 健康检查 | `GET http://localhost:<port>/health`，带超时轮询 | `--health-path` |
+| 健康检查 | `GET http://localhost:<port>/health`，带超时轮询 | `-H/--health-path`、`-t/--timeout` |
 | 开发启动 | 根 `package.json` 的 `bun run dev`（内部并行拉起前后端） | 无 |
 | 停止策略 | `SIGTERM` → 500ms 宽限 → `SIGKILL` 兜底 → 删 PID | `--grace` |
 
@@ -94,16 +94,19 @@ runbook dev
 
 ```sh
 runbook start             # 后台起本地后端
-runbook start --prod      # 后台起生产后端
+runbook up -P             # 后台起生产后端（别名 + --prod）
 runbook start -p 3399     # 覆盖端口
+runbook start -e test -H /ready -t 3s
 ```
+
+Flag：`-P/--prod`（`NODE_ENV=production`，要求 `apps/server/.env.production` 存在）、`-p/--port`（默认 `3300`）、`-e/--env`（默认 `development`）、`-H/--health-path`（默认 `/health`）、`-t/--timeout`（默认 `10s`）。`--prod` 与 `-e` 冲突时报错。
 
 执行流程：
 1. 若 `.run/server.pid` 存在且进程存活，提示已运行并正常返回（幂等）；若为陈旧 PID 则清理。
-2. 在 `apps/server` 下以 `Setsid` 脱离终端启动 `bun src/index.ts`，设置 `PORT` 与 `NODE_ENV`，stdout/stderr 追加写入 `.run/server.log`，PID 原子写入 `.run/server.pid`。
-3. 轮询 `http://localhost:<port>/health` 直到成功或超时（默认 10s，间隔 250ms）；失败时打印日志尾部 20 行、清除 PID 并返回错误。
+2. 在 `apps/server` 下以 `Setsid` 脱离终端启动 `bun src/index.ts`，设置 `PORT` 与 `NODE_ENV`，stdout/stderr 追加写入 `.run/server.log`，PID 经临时文件原子写入 `.run/server.pid`。
+3. 轮询 `http://localhost:<port><health-path>` 直到 2xx/3xx 或超时（默认 10s，间隔 250ms）；失败时杀掉子进程、清理 PID、打印日志尾部 20 行并返回错误。
 
-> `start` 对应样本项目 `just up` / `./bin/up`，但把单次 `sleep 1 && curl` 探测改为带超时的轮询。
+> `start` 对应样本项目 `just up` / `./bin/up`，但把单次 `sleep 1 && curl` 探测改为带超时的轮询。Windows 仅保证编译通过，后台启动在不支持的平台返回明确错误。
 
 ### 3.4 `down`（别名 `dw`）
 
@@ -137,9 +140,9 @@ cmd/
   bump.go dev.go start.go down.go logs.go
 internal/
   config/           # 现状不变：InitConfig() + embed strings.yml
-  project/          # 解析工作目录，提供 package.json 路径常量
+  project/          # 解析 -c/--cwd、FindRoot（服务命令）、固定路径常量
   version/          # 顶层 version 字节定位、semver 解析与递增、原位替换（唯一表驱动测试模块）
-  proc/             # PID 文件读写、后台启动、信号停止、健康轮询、日志跟踪
+  proc/             # PID 原子读写、后台脱离启动、健康轮询、日志尾部诊断（Unix/Windows 构建标签）
 ```
 
 `internal/version` 是全项目唯一包含复杂纯逻辑的模块，按 `CLAUDE.md`「测试从简」策略只对它写表驱动测试；进程、信号、日志相关逻辑靠 `--verbose` 与真实项目手动验证。
@@ -150,8 +153,9 @@ internal/
 
 | 阶段 | 内容 | 验收标准 |
 |---|---|---|
-| **Phase 1：`bump` 垂直切片** | `internal/project`、`internal/version`、`cmd/bump.go`、文案与帮助 | 表驱动测试覆盖 patch/minor/major/`--preid`/非法输入、嵌套 version 与 key 顺序保留；在 PATH 中去掉 npm/node/bun 仍能成功 bump；stdout 纯版本号、文件仅顶层 version 字面量变化 |
-| **Phase 2：服务生命周期** | `internal/proc`、`cmd/start.go`、`cmd/down.go`、`cmd/logs.go` | 在 `konstaui-bun-starter` 中 `start` / `down` / `logs` 与 `just up` / `down` / `logs` 行为对齐；幂等启动、陈旧 PID 清理、启动失败回滚、SIGKILL 兜底均验证通过 |
+| **Phase 1：`bump` 垂直切片** ✅ | `internal/project`、`internal/version`、`cmd/bump.go`、文案与帮助 | 表驱动测试覆盖 patch/minor/major/`--preid`/非法输入、嵌套 version 与 key 顺序保留；在 PATH 中去掉 npm/node/bun 仍能成功 bump；stdout 纯版本号、文件仅顶层 version 字面量变化 |
+| **Phase 2a：`start`** ✅ | `internal/proc`、`internal/project.FindRoot`、`cmd/start.go`、文案与文档 | 幂等启动、陈旧 PID 清理、健康检查轮询与失败回滚、生产环境 `.env.production` 校验均验证通过；macOS/Linux/Windows 三平台编译通过 |
+| **Phase 2b：`down` / `logs`** | `cmd/down.go`、`cmd/logs.go`、`internal/proc` 信号与日志跟踪 | `SIGTERM` → 500ms → `SIGKILL` 兜底、残留 PID 清理；Go 实现日志跟踪；与 `just down` / `logs` 行为对齐 |
 | **Phase 3：`dev` 与收尾** | `cmd/dev.go`、信号转发、在 1~2 个真实项目跑通、同步 `README.md` 与 `__sites__/index.md` | Ctrl-C 整组退出；`go test ./...` 与 `just macos-build` 通过 |
 
 ---
@@ -182,4 +186,4 @@ internal/
 
 ## 8. 下一步
 
-Phase 1（`bump`）已完成并验证：无 npm/node/bun 环境下可运行、顶层 version 原位替换且不改变 key 顺序；`README.md` 与 `__sites__/index.md` 已同步。下一步进入 **Phase 2**：实现 `start` / `down` / `logs` 服务生命周期命令。
+Phase 1（`bump`）与 Phase 2a（`start`）已完成并验证，文档已同步。下一步进入 **Phase 2b**：实现 `down`（`SIGTERM` → `SIGKILL` 兜底）与 `logs`（Go 日志跟踪）。

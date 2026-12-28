@@ -30,6 +30,7 @@ func newRootCmd() *cobra.Command {
 	root.PersistentFlags().StringP("cwd", "c", ".", viper.GetString("flags.cwd"))
 	root.PersistentFlags().BoolP("verbose", "V", false, viper.GetString("flags.verbose"))
 	root.AddCommand(newBumpCmd())
+	root.AddCommand(newStartCmd())
 	return root
 }
 

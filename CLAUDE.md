@@ -60,9 +60,11 @@ pnpm docs:preview
 main.go                         入口，调用 cmd.Execute()
 cmd/root.go                     根命令定义与 Execute()
 cmd/bump.go                     bump 命令（别名 bv，纯 Go 读写当前目录 package.json）
+cmd/start.go                    start 命令（别名 up，后台启动 apps/server 并轮询健康）
 internal/config/config.go       InitConfig()，用 go:embed 读取 strings.yml
 internal/config/assets/strings.yml   banner / welcome / description 与命令文案
-internal/project/               解析工作目录，提供 package.json 路径常量
+internal/project/               解析 -c/--cwd、FindRoot 服务命令项目根、固定路径常量
+internal/proc/                  PID 原子读写、后台脱离启动、健康轮询、日志尾部诊断
 internal/version/               顶层 version 字节定位、semver 递增、原位替换（含表驱动测试）
 justfile                         构建、运行、上传任务
 __sites__/index.md               单页文档站（Rspress）

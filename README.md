@@ -55,9 +55,32 @@ runbook -c apps/web bump -l patch -p beta -V   # -V 输出诊断到 stderr
 | `-c, --cwd <dir>` | 全局：包含 `package.json` 的工作目录，默认当前目录 |
 | `-V, --verbose` | 全局：输出诊断信息到 stderr（`-v` 已用于 `--version`） |
 
+## `start`（别名 `up`）
+
+从当前目录向上定位 Bun workspace 项目根（含 `package.json`、`apps/web/package.json`、`apps/server/`），在 `apps/server` 下后台启动 `bun src/index.ts`：
+
+- PID 经临时文件原子写入 `.run/server.pid`，stdout/stderr 追加到 `.run/server.log`；进程以 `Setsid` 脱离终端。
+- 幂等：若 PID 存活则直接提示已运行；若为陈旧 PID 则清理后启动。
+- 轮询 `http://localhost:<port>/health`（默认 10s，间隔 250ms）；失败时杀掉子进程、清除 PID 并打印日志尾部 20 行。
+
+```sh
+runbook start              # 本地，NODE_ENV=development，端口 3300
+runbook up -P              # 生产，需存在 apps/server/.env.production
+runbook start -p 3399      # 覆盖端口
+runbook start -H /ready -t 3s
+```
+
+| Flag | 说明 |
+| --- | --- |
+| `-P, --prod` | 设 `NODE_ENV=production`（要求 `apps/server/.env.production`） |
+| `-p, --port <int>` | 后端端口，默认 `3300` |
+| `-e, --env <name>` | `NODE_ENV` 值，默认 `development`；与 `--prod` 冲突时报错 |
+| `-H, --health-path <path>` | 健康检查路径，默认 `/health` |
+| `-t, --timeout <dur>` | 健康检查超时，默认 `10s` |
+
 ## 设计与计划
 
-- [实施计划](docs/requirements/002-implementation-plan.md)：零配置约定、命令规格与后续阶段（`dev` / `start` / `down` / `logs`）。
+- [实施计划](docs/requirements/002-implementation-plan.md)：零配置约定、命令规格与后续阶段（`dev` / `down` / `logs`）。
 - 帮助文案集中在 `internal/config/assets/strings.yml`，由 Viper 读取内嵌文案，不依赖外部配置文件。
 
 ## 开发
