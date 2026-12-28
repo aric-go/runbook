@@ -102,6 +102,63 @@ func Start(opts StartOptions) (int, error) {
 	return pid, nil
 }
 
+// StopOptions configures graceful termination of a daemon via its PID file.
+type StopOptions struct {
+	PidFile string
+	Grace   time.Duration // wait after SIGTERM before SIGKILL
+	Diag    io.Writer
+}
+
+// Stop terminates the daemon recorded in PidFile. It returns 0 when no PID
+// file exists; a stale PID file is removed and reported as a clean stop.
+func Stop(opts StopOptions) (int, error) {
+	diag := opts.Diag
+	if diag == nil {
+		diag = io.Discard
+	}
+	if opts.Grace <= 0 {
+		opts.Grace = 500 * time.Millisecond
+	}
+
+	pid, err := ReadPID(opts.PidFile)
+	if err != nil {
+		return 0, err
+	}
+	if pid == 0 {
+		return 0, nil
+	}
+	if !Alive(pid) {
+		fmt.Fprintf(diag, "[down] stale pid %d removed\n", pid)
+		return pid, RemovePID(opts.PidFile)
+	}
+
+	if err := TerminateGraceful(pid); err != nil {
+		return pid, fmt.Errorf("signal pid %d: %w", pid, err)
+	}
+	if !waitExit(pid, opts.Grace) {
+		fmt.Fprintf(diag, "[down] pid %d did not exit within %s, forcing kill\n", pid, opts.Grace)
+		if err := TerminateForce(pid); err != nil {
+			return pid, fmt.Errorf("force kill pid %d: %w", pid, err)
+		}
+		waitExit(pid, 500*time.Millisecond)
+	}
+	if err := RemovePID(opts.PidFile); err != nil {
+		return pid, err
+	}
+	return pid, nil
+}
+
+func waitExit(pid int, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for Alive(pid) {
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	return true
+}
+
 // ReadPID returns 0 when the PID file does not exist.
 func ReadPID(path string) (int, error) {
 	data, err := os.ReadFile(path)

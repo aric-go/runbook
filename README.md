@@ -2,7 +2,7 @@
 
 > Reusable Go CLI for project tasks, releases, and daemon lifecycle.
 
-零配置、单二进制的 Go CLI，用固定约定收敛跨项目重复的任务命令。当前已实现 `dev`（前台开发）、`start`（后台启动）与 `bump`（纯 Go 版本号递增，无需 npm / node / bun）。
+零配置、单二进制的 Go CLI，用固定约定收敛跨项目重复的任务命令。当前已实现 `dev`（前台开发）、`start` / `down`（后台服务生命周期）与 `bump`（纯 Go 版本号递增，无需 npm / node / bun）。
 
 ## 安装
 
@@ -93,9 +93,25 @@ runbook start -H /ready -t 3s
 | `-H, --health-path <path>` | 健康检查路径，默认 `/health` |
 | `-t, --timeout <dur>` | 健康检查超时，默认 `10s` |
 
+## `down`（别名 `dw`）
+
+读 `.run/server.pid` 停止由 `start` 启动的后台服务：
+
+- 向服务进程组发送 `SIGTERM`，等待 `--grace`（默认 `500ms`），仍存活则 `SIGKILL` 兜底；最后删除 PID 文件。
+- PID 文件不存在时输出 `no running server` 并正常返回；陈旧 PID 自动清理。
+
+```sh
+runbook down             # 优雅停止，500ms 宽限期
+runbook dw -g 2s         # 别名 + 延长宽限期
+```
+
+| Flag | 说明 |
+| --- | --- |
+| `-g, --grace <dur>` | `SIGTERM` 后等待退出的宽限期，默认 `500ms` |
+
 ## 设计与计划
 
-- [实施计划](docs/requirements/002-implementation-plan.md)：零配置约定、命令规格与后续阶段（`down` / `logs`）。
+- [实施计划](docs/requirements/002-implementation-plan.md)：零配置约定、命令规格与后续阶段（`logs`）。
 - 帮助文案集中在 `internal/config/assets/strings.yml`，由 Viper 读取内嵌文案，不依赖外部配置文件。
 
 ## 开发

@@ -5,7 +5,7 @@ description: 'Reusable Go CLI for project tasks, releases, and daemon lifecycle.
 
 # runbook
 
-零配置、单二进制的 Go CLI，用固定约定收敛跨项目重复的任务命令。当前已实现 `dev`（前台开发）、`start`（后台启动）与 `bump`（纯 Go 版本号递增，无需 npm / node / bun），后续将补齐 `down` / `logs`。
+零配置、单二进制的 Go CLI，用固定约定收敛跨项目重复的任务命令。当前已实现 `dev`（前台开发）、`start` / `down`（后台服务生命周期）与 `bump`（纯 Go 版本号递增，无需 npm / node / bun），后续将补齐 `logs`。
 
 ## 安装
 
@@ -75,7 +75,7 @@ runbook -c apps/web bump -l patch -p beta -V   # -V 输出诊断到 stderr
 
 ## start（别名 up）
 
-从当前目录向上定位 Bun workspace 项目根（含 `package.json`、`apps/web/package.json`、`apps/server/`），在 `apps/server` 下后台启动 `bun src/index.ts`：
+从当前目录（或 `-c/--cwd`）向上定位 Bun workspace 项目根（含 `package.json`、`apps/web/package.json`、`apps/server/`），在 `apps/server` 下后台启动 `bun src/index.ts`：
 
 - PID 经临时文件原子写入 `.run/server.pid`，stdout/stderr 追加到 `.run/server.log`；进程以 `Setsid` 脱离终端。
 - 幂等：若 PID 存活则直接提示已运行；若为陈旧 PID 则清理后启动。
@@ -95,6 +95,22 @@ runbook start -H /ready -t 3s
 | `-e, --env <name>` | `NODE_ENV` 值，默认 `development`；与 `--prod` 冲突时报错 |
 | `-H, --health-path <path>` | 健康检查路径，默认 `/health` |
 | `-t, --timeout <dur>` | 健康检查超时，默认 `10s` |
+
+## down（别名 dw）
+
+读 `.run/server.pid` 停止由 `start` 启动的后台服务：
+
+- 向服务进程组发送 `SIGTERM`，等待 `--grace`（默认 `500ms`），仍存活则 `SIGKILL` 兜底；最后删除 PID 文件。
+- PID 文件不存在时输出 `no running server` 并正常返回；陈旧 PID 自动清理。
+
+```sh
+runbook down             # 优雅停止，500ms 宽限期
+runbook dw -g 2s         # 别名 + 延长宽限期
+```
+
+| Flag | 说明 |
+| --- | --- |
+| `-g, --grace <dur>` | `SIGTERM` 后等待退出的宽限期，默认 `500ms` |
 
 ## 根命令与构建
 
@@ -117,6 +133,6 @@ just windows-build       # dist/runbook-windows-amd64.exe
 ```sh
 go test ./...
 go vet ./...
-pnpm docs          # 需要全局 @rspress/core
+pnpm docs:dev      # 需要全局 @rspress/core
 pnpm docs:build
 ```

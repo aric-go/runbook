@@ -30,6 +30,16 @@ func killForce(pid int) error {
 	return errors.New("process control is not supported on Windows")
 }
 
+// TerminateGraceful is unsupported on Windows.
+func TerminateGraceful(pid int) error {
+	return errors.New("process control is not supported on Windows")
+}
+
+// TerminateForce is unsupported on Windows.
+func TerminateForce(pid int) error {
+	return errors.New("process control is not supported on Windows")
+}
+
 func ChildExitCode(err error) int {
 	var ee *exec.ExitError
 	if !errors.As(err, &ee) {

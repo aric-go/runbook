@@ -115,11 +115,14 @@ Flag：`-P/--prod`（`NODE_ENV=production`，要求 `apps/server/.env.production
 
 ```sh
 runbook down
+runbook dw -g 2s      # 延长宽限期
 ```
 
-- 读 `.run/server.pid`：文件不存在或进程已不存在时，清理残留 PID 并正常返回。
-- 发送 `SIGTERM`，等待 `--grace`（默认 500ms），仍存活则 `SIGKILL` 兜底，最后删除 PID 文件。
-- 保留对 Bun 1.4 后台进程收不到 SIGTERM 的兜底处理。
+Flag：`-g/--grace`（宽限期，默认 `500ms`）。
+
+- 由 `FindRoot` 定位项目根，读 `.run/server.pid`：文件不存在时输出 `no running server` 并正常返回；进程已不存在时清理残留 PID 并正常返回。
+- 向服务所在进程组发送 `SIGTERM`（`start` 用 `Setsid` 启动，PID 即组 leader；组信号失败时回退单进程），等待 `--grace`，仍存活则 `SIGKILL` 兜底，最后删除 PID 文件。
+- 保留对 Bun 1.4 后台进程收不到 SIGTERM 的兜底处理；Windows 仅保证编译通过。
 
 ### 3.5 `logs`（别名 `l`）
 
@@ -158,7 +161,8 @@ internal/
 |---|---|---|
 | **Phase 1：`bump` 垂直切片** ✅ | `internal/project`、`internal/version`、`cmd/bump.go`、文案与帮助 | 表驱动测试覆盖 patch/minor/major/`--preid`/非法输入、嵌套 version 与 key 顺序保留；在 PATH 中去掉 npm/node/bun 仍能成功 bump；stdout 纯版本号、文件仅顶层 version 字面量变化 |
 | **Phase 2a：`start`** ✅ | `internal/proc`、`internal/project.FindRoot`、`cmd/start.go`、文案与文档 | 幂等启动、陈旧 PID 清理、健康检查轮询与失败回滚、生产环境 `.env.production` 校验均验证通过；macOS/Linux/Windows 三平台编译通过 |
-| **Phase 2b：`down` / `logs`** | `cmd/down.go`、`cmd/logs.go`、`internal/proc` 信号与日志跟踪 | `SIGTERM` → 500ms → `SIGKILL` 兜底、残留 PID 清理；Go 实现日志跟踪；与 `just down` / `logs` 行为对齐 |
+| **Phase 2b：`down`** ✅ | `cmd/down.go`、`internal/proc.Stop` 与平台终止函数、文案与文档 | `SIGTERM` → 500ms → `SIGKILL` 兜底、残留 PID 清理；与 `just down` 行为对齐；三平台编译通过 |
+| **Phase 2c：`logs`** | `cmd/logs.go`、`internal/proc` 日志跟踪 | Go 实现日志跟踪，不依赖 `tail`；与 `just logs` 行为对齐 |
 | **Phase 3：`dev` 与收尾** ✅ | `cmd/dev.go`、进程组信号转发、退出码透传、同步 `README.md` 与 `__sites__/index.md` | `SIGINT` 整组退出无残留子进程、退出码原样透传；`go test ./...` 与 `just build-all` 通过 |
 
 ---
@@ -189,4 +193,4 @@ internal/
 
 ## 8. 下一步
 
-Phase 1（`bump`）、Phase 2a（`start`）与 Phase 3（`dev`）已完成并验证，文档已同步。剩余 **Phase 2b**：实现 `down`（`SIGTERM` → `SIGKILL` 兜底）与 `logs`（Go 日志跟踪），随后在 1~2 个真实项目迁移验证。
+Phase 1（`bump`）、Phase 2a（`start`）、Phase 2b（`down`）与 Phase 3（`dev`）已完成并验证，文档已同步。剩余 **Phase 2c**：实现 `logs`（Go 日志跟踪），随后在 1~2 个真实项目迁移验证。

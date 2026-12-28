@@ -37,6 +37,13 @@ commands:
     env: "NODE_ENV value"
     health_path: "Health check path"
     timeout: "Health check timeout, e.g. 10s"
+  down:
+    short: "Stop the background server"
+    long: |
+      Read .run/server.pid, send SIGTERM to the server process group,
+      fall back to SIGKILL after --grace, and remove the PID file.
+      Missing or stale PID files are handled cleanly.
+    grace: "Grace period after SIGTERM before SIGKILL, e.g. 500ms"
   dev:
     short: "Run bun run dev in the foreground"
     long: |

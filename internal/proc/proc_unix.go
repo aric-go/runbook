@@ -46,6 +46,33 @@ func killForce(pid int) error {
 	return syscall.Kill(pid, syscall.SIGKILL)
 }
 
+// TerminateGraceful requests a graceful shutdown of the process group led by
+// pid (falling back to the single process). An already-gone target is success.
+func TerminateGraceful(pid int) error {
+	return signalGroupOrPID(pid, syscall.SIGTERM)
+}
+
+// TerminateForce force-kills the process group led by pid (falling back to the
+// single process). An already-gone target is success.
+func TerminateForce(pid int) error {
+	err := syscall.Kill(-pid, syscall.SIGKILL)
+	if err == nil || errors.Is(err, syscall.ESRCH) {
+		return nil
+	}
+	return killForce(pid)
+}
+
+func signalGroupOrPID(pid int, sig syscall.Signal) error {
+	err := syscall.Kill(-pid, sig)
+	if err == nil || errors.Is(err, syscall.ESRCH) {
+		return nil
+	}
+	if err := syscall.Kill(pid, sig); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return err
+	}
+	return nil
+}
+
 // ChildExitCode returns the child's exit code, or 128+signal when terminated
 // by a signal, or -1 when err is not an ExitError.
 func ChildExitCode(err error) int {
