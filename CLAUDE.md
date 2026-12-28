@@ -59,10 +59,14 @@ pnpm docs:preview
 ```
 main.go                         入口，调用 cmd.Execute()
 cmd/root.go                     根命令定义与 Execute()
+cmd/bump.go                     bump 命令（别名 bv，纯 Go 读写当前目录 package.json）
 internal/config/config.go       InitConfig()，用 go:embed 读取 strings.yml
-internal/config/assets/strings.yml   banner / welcome / description 文案
+internal/config/assets/strings.yml   banner / welcome / description 与命令文案
+internal/project/               解析工作目录，提供 package.json 路径常量
+internal/version/               顶层 version 字节定位、semver 递增、原位替换（含表驱动测试）
 justfile                         构建、运行、上传任务
 __sites__/index.md               单页文档站（Rspress）
+docs/requirements/              需求与实施计划（NNN-标题.md）
 ```
 
 **版本**：源码默认值 `1.0.0` 只是 fallback；构建时由 `-ldflags "-X cmd.version=$(vst show)"` 注入，版本来源见 `vstamp.yaml`（读 `package.json`）。不要在命令里写死版本。

@@ -70,6 +70,8 @@ Flag：`-l/--level`（`patch` | `minor` | `major`，也可作为位置参数传�
 
 规则概括：显式传级别（`patch` / `minor` / `major`）时先按级别递增、归零低位、预发布序号从 `0` 开始；不传级别时，稳定版按 patch +1（有 `--preid` 则进入预发布），预发布版保持基础版本号不变——同 preid 序号 +1、不同 preid 序号归零、不带 `--preid` 则退出预发布。
 
+> 典型操作：`1.0.6-beta.0 -> 1.0.6-beta.1` 用 `runbook bump -p beta`（**不传 `-l`**）；若写成 `runbook bump -l patch -p beta`，结果会是 `1.0.7-beta.0`。
+
 关键约束：
 - 不调用 npm / node / bun，只用 Go 标准库；无外部运行时依赖。
 - 不打 git tag、不自动 commit（保持与现有 `bin/bump-version` 相同的 stdout 契约，供上层脚本直接捕获）。
@@ -180,4 +182,4 @@ internal/
 
 ## 8. 下一步
 
-Phase 1（`bump`）已完成并验证：无 npm/node/bun 环境下可运行、顶层 version 原位替换且不改变 key 顺序。下一步进入 **Phase 2**：实现 `start` / `down` / `logs` 服务生命周期命令。
+Phase 1（`bump`）已完成并验证：无 npm/node/bun 环境下可运行、顶层 version 原位替换且不改变 key 顺序；`README.md` 与 `__sites__/index.md` 已同步。下一步进入 **Phase 2**：实现 `start` / `down` / `logs` 服务生命周期命令。
