@@ -86,7 +86,7 @@ runbook dw -g 2s          # 延长宽限期
 ```bash
 runbook init                     # 生成 runbook.yml，按需编辑
 runbook deploy -n                # 预演计划，不修改文件与远端
-runbook deploy                   # 版本递增 + 生产构建 + 本机生产验证
+runbook deploy                   # 版本递增 + 执行 build_script + 本机生产验证
 runbook dp web minor             # 位置参数覆盖目标与版本级别
 ```
 
@@ -105,4 +105,5 @@ runbook dp web minor             # 位置参数覆盖目标与版本级别
 
 - `bump` 提示 `no top-level "version" field found`：确认已在含 `package.json` 的目录执行，或使用 `-c` 指向该目录
 - 服务命令提示 `project root not found`：当前目录向上需同时存在 `package.json`、`apps/web/package.json`、`apps/server/`
+- `deploy` 提示 `missing runbook.yml`：先运行 `runbook init` 生成配置；构建命令在 `deploy.build_script` 中按需修改
 - 更多排查见[常见问题](/faq)

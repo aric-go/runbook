@@ -1,6 +1,6 @@
 ---
 title: 常见问题
-description: bump、项目根定位、预发布规则与服务生命周期的排查方法
+description: bump、runbook.yml 配置、预发布规则与服务生命周期的排查方法
 ---
 
 # 常见问题
@@ -58,6 +58,22 @@ runbook logs -n 100
 ## `-V` 与 `-v` 有什么区别
 
 `-v` 由 Cobra 占用，用于 `--version`；显式的详细诊断输出使用全局 `-V/--verbose`，输出到 stderr，不污染 `bump` 的纯版本号 stdout。
+
+## `deploy` 提示 `missing runbook.yml`
+
+`deploy` 依赖项目根的 `runbook.yml`，不会自行猜测部署参数。先运行 `runbook init` 生成模板，再按项目实际值填写；文件已存在但需要重新生成时用 `runbook init -f`（改动会体现在 git diff 中）。详见 [init](/commands/init)。
+
+## 为什么 `DEPLOY_*` 环境变量不再生效
+
+部署参数已统一收敛到 `runbook.yml`，`DEPLOY_*` / `BUN_REGISTRY` / `API_PORT` 全部停用；若环境中仍残留这些变量，`deploy` 会打印一次迁移提示并忽略它们。按 [deploy 配置示例](/commands/deploy#配置文件) 将值迁到 `runbook.yml` 即可。
+
+## 如何自定义构建脚本，为什么没有执行构建
+
+在 `runbook.yml` 的 `deploy.build_script` 填写项目实际构建命令（如 `bun run build:prod`、`pnpm build && pnpm build:server`），支持多步 shell 命令；留空或字段缺失则跳过构建，`target: api` 也不会触发构建。远端模式同步的静态产物目录固定为 `apps/web/dist`。用 `runbook deploy -n` 可确认将要执行的脚本原文。
+
+## `-n/--dry-run` 会做哪些检查
+
+`runbook deploy -n` 会完成配置加载、枚举与安全校验、命令依赖预检，并逐行打印版本递增、构建脚本与本机/远端操作计划，但不写文件、不启停服务、不连远端。切换到 `mode: remote` 或改动 `build_script` 后建议先预演一次。
 
 ## Windows 支持情况
 

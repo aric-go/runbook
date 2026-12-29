@@ -42,7 +42,7 @@ runbook logs -n 0         # 只跟踪新增内容
 ## 注意
 
 - 日志文件由 [start](/commands/start) 追加写入，未启动服务前运行 `logs` 会报错
-- 与 `just logs 200`（调用 `tail -n 200 -f`）行为对齐，但不依赖系统 `tail`
+- 项目中的 `just logs 200` 等价于 `runbook logs -n 200`，同样不依赖系统 `tail`
 
 ## 相关
 

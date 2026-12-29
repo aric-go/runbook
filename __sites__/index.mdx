@@ -14,7 +14,7 @@ description: runbook —— 单二进制的跨项目任务 CLI
 - **纯 Go 版本号递增**：不依赖 `npm` / `node` / `bun`，支持 `--preid` 预发布规则，原位替换顶层 `version` 且严格保留 key 顺序与格式
 - **完整的服务生命周期**：`start` 后台脱离启动并轮询健康检查，`down` 优雅停止并 `SIGKILL` 兜底，`logs` 纯 Go 跟踪日志
 - **进程组信号转发**：`dev` 将 `SIGINT` / `SIGTERM` 转发到整个子进程组，Ctrl-C 时前后端一起退出
-- **配置驱动的发布**：`deploy` 从 `runbook.yml` 读取本机/远端参数，支持 `-n/--dry-run` 预演、字段安全校验与显式 `rsync --delete`
+- **配置驱动的发布**：`deploy` 从 `runbook.yml` 读取本机/远端参数与用户自定义的 `build_script`，支持 `-n/--dry-run` 预演、字段安全校验与显式 `rsync --delete`
 - **单二进制、跨平台**：macOS / Linux / Windows 均可编译；Windows 仅保证编译通过，后台服务控制为 Unix-only
 - **帮助即速查**：`runbook --help` 在每个命令后直接展示 `[alias: ...]`
 
