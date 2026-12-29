@@ -1,4 +1,4 @@
-# 设计：`deploy` 子命令与项目级 `runbook.yml`
+# 设计：`init` / `deploy` 子命令与项目级 `runbook.yml`
 
 日期：2026-12-29
 
@@ -11,7 +11,7 @@
 - `~/github/aric-tpls/konstaui-bun-starter/docs/001-deploy-analysis.md`：`bin/deploy` 全链路分析、8 类风险与简化方案 A / B / C。
 - `~/github/aric-tpls/konstaui-bun-starter/docs/002-deploy-config.md`：项目级配置 `runbook.yml` 的写法——按子命令分段、当前仅落地 `deploy:` 段、取消整套环境变量、无 `version` 字段。
 
-本文回答：**在 `runbook` 中如何设计 `deploy` 子命令**，以及它需要引入的项目级配置加载机制。
+本文回答：**在 `runbook` 中如何设计 `init` 与 `deploy` 两个子命令**，以及它们共用的项目级配置加载机制。
 
 ### 与既有约束的关系
 
@@ -39,9 +39,30 @@
 
 `justfile` 中的 `deploy` 保持一行薄包装：`@runbook deploy {{target}} {{level}}`；不再透传任何环境变量。
 
-### 2. 项目级配置加载
+### 2. `init` 命令（生成 `runbook.yml`）
 
-- **文件**：项目根 `runbook.yml`（入 `.gitignore`），模板 `runbook.example.yml` 入 git。无 `version` 字段。
+| 项 | 值 |
+|---|---|
+| 命令名 | `init` |
+| 别名 | `i` |
+| 用法 | `runbook init` / `runbook init -f` |
+| 新增 flag | `-f/--force`：目标文件已存在时允许覆盖（默认拒绝覆盖，提示使用 `-f`） |
+| 全局 flag | `-c/--cwd`（项目根定位起点，默认 `.`）、`-V/--verbose` |
+| 模板 | `internal/config/assets/runbook.yml.tpl`，由 `//go:embed` 打进二进制（沿用 `CLAUDE.md`「有 `init` 命令时模板放在 `internal/config/assets/`」的既有约定） |
+
+执行流程：
+
+1. 从 `-c/--cwd` 调用 `internal/project.FindRoot` 定位项目根。
+2. 检查 `<root>/runbook.yml`：已存在且未指定 `-f/--force` 时，报错并提示「已存在 runbook.yml，如需覆盖请加 -f」，不修改文件。
+3. 读取内嵌模板 `runbook.yml.tpl` 并原样写入 `<root>/runbook.yml`，stdout 输出生成路径。
+
+模板内容为 `002-deploy-config.md` §3 的**本机最小配置**（`deploy.mode: local`、`target: all`、`level: patch`、`local` 段），远端段以注释形式给出示例，用户按需启用。模板不含 `version` 字段。
+
+**取舍**：不额外维护仓库根目录的 `runbook.example.yml`，避免两份模板漂移；`init` 是配置文件的唯一生成入口，模板随二进制版本一起演进。`runbook.yml` 仍入目标项目 `.gitignore`（含主机与目录信息）。
+
+### 3. 项目级配置加载
+
+- **文件**：项目根 `runbook.yml`（入 `.gitignore`），由 `runbook init` 生成。无 `version` 字段。
 - **定位**：从 `-c/--cwd` 出发调用 `internal/project.FindRoot` 定位项目根，再读取根目录 `runbook.yml`；`deploy.local.env_file` 等相对路径均相对项目根解析。
 - **与内置文案隔离**：`internal/config/config.go` 的 `InitConfig()` 继续用 `//go:embed` 读取全局 `strings.yml`。新增 `config.LoadProject(root string)`，使用**独立的 `*viper.Viper` 实例**读取 `runbook.yml` 并反序列化为强类型结构，不向全局 viper 合并，避免键污染与命令文案被覆盖。
 
@@ -81,11 +102,11 @@ type RemoteConfig struct {
 
 未知顶层段忽略（向前兼容其他子命令），`deploy:` 段缺失则报错。
 
-### 3. 校验前置（一次性、无副作用）
+### 4. 校验前置（一次性、无副作用）
 
 在 `RunE` 开头按 `002-deploy-config.md` §5 顺序完成，任一失败直接返回错误且不触碰文件与远端：
 
-1. `runbook.yml` 存在；缺失时提示 `cp runbook.example.yml runbook.yml`。
+1. `runbook.yml` 存在；缺失时提示先运行 `runbook init`。
 2. `deploy:` 段存在，其他未知顶层段忽略。
 3. 枚举白名单：`mode`、`target`、`level`。
 4. 按 `mode × target` 校验条件必填（`local.api_port` / `local.env_file`；`remote.host` / `remote.web_dir` / `remote.app_dir` / `remote.service`）。
@@ -96,7 +117,7 @@ type RemoteConfig struct {
 
 健康检查端口与超时分别来自 `deploy.local` 与 `deploy.remote`，彻底解耦本机与远端（修复 001 §7.3、§7.4）；依赖预检统一包含 `runbook`（修复 001 §7.1）。
 
-### 4. 执行编排
+### 5. 执行编排
 
 | 阶段 | 本机模式（`mode: local`） | 远端模式（`mode: remote`） |
 |---|---|---|
@@ -112,25 +133,25 @@ type RemoteConfig struct {
 - 远端 `rsync --delete` 仅在 `deploy.remote.rsync_delete: true` 时启用，默认关闭，避免误删线上文件。
 - 跨平台：本机模式与其他命令一致；远端模式依赖 `ssh` / `rsync`，在 Windows 上预检失败时给出明确错误（与 `start` / `down` 的处理方式一致）。
 
-### 5. 同步与迁移清单
+### 6. 同步与迁移清单
 
-实现 `deploy` 时需同步：
+实现 `init` 与 `deploy` 时需同步：
 
 | 位置 | 改动 |
 |---|---|
-| `cmd/deploy.go`、`cmd/root.go`、`strings.yml` | 新命令注册、别名 `dp`、文案与 `-n/--dry-run` |
-| `internal/config/` | `LoadProject` + 配置结构 + 表驱动校验测试 |
-| `CLAUDE.md` | 架构树、配置章节（补充项目级 `runbook.yml`）、新增命令约定 |
+| `cmd/init.go`、`cmd/deploy.go`、`cmd/root.go`、`strings.yml` | 两个新命令注册、别名 `i` / `dp`、文案与 `-f/--force`、`-n/--dry-run` |
+| `internal/config/` | `runbook.yml.tpl` 内嵌模板、`LoadProject` + 配置结构 + 表驱动校验测试 |
+| `CLAUDE.md` | 架构树、配置章节（补充项目级 `runbook.yml` 与 `init` 模板）、新增命令约定 |
 | `docs/requirements/002-implementation-plan.md` | 修订 §1 硬约束与 §7 迁移表（增加 `just deploy` → `runbook deploy`） |
-| `__sites__/` | 新增 `commands/deploy.mdx`、更新两份 `_meta.json`、`index.mdx` 命令速览与 `rspress.config.ts` 的 `commandGroups` |
-| `README.md` | 命令列表补充 `deploy` 与 `runbook.example.yml` 说明 |
-| 样本项目 `konstaui-bun-starter` | `justfile` 薄包装改为 `runbook deploy`；删除 `bin/deploy`；新增 `runbook.example.yml`、`.gitignore` 加入 `runbook.yml`；清理 `AGENTS.md` / `README.md` 中的 `DEPLOY_*` 说明 |
+| `__sites__/` | 新增 `commands/init.mdx` 与 `commands/deploy.mdx`、更新两份 `_meta.json`、`index.mdx` 命令速览与 `rspress.config.ts` 的 `commandGroups` |
+| `README.md` | 命令列表补充 `init` / `deploy` 与 `runbook.yml` 说明 |
+| 样本项目 `konstaui-bun-starter` | `justfile` 薄包装改为 `runbook deploy`；删除 `bin/deploy`；运行 `runbook init` 生成 `runbook.yml`、`.gitignore` 加入 `runbook.yml`；清理 `AGENTS.md` / `README.md` 中的 `DEPLOY_*` 说明 |
 
 ---
 
 ## 不做的事
 
-- 不做 `init` 命令生成 `runbook.yml`；模板直接提供 `runbook.example.yml`。
+- 不做交互式 `init` 向导、不自动探测端口 / 服务名 / 远端目录；模板只提供本机最小配置，用户按需编辑。
 - 不做用户级 `~/.config/runbook/config.yml`，也不做多环境 profile、配置继承或 `version` 字段（已确认不需要）。
 - 不读取任何环境变量作为部署配置回退，避免隐式覆盖。
 - 不做回滚机制、灰度发布、并发锁与远端 `sudo` 权限自动修复。
@@ -147,6 +168,7 @@ type RemoteConfig struct {
 
 ## 验证
 
+- `runbook init` 验证：首次生成 `runbook.yml`；文件已存在时拒绝覆盖并提示 `-f`；`-f` 可覆盖；生成文件可直接通过 `deploy --dry-run` 的校验。
 - 表驱动单元测试：配置解析与 7 条校验规则（枚举、条件必填、非法字符、未知顶层段忽略、旧环境变量提示）。
 - `bash -n` 类静态检查对应 `gofmt -l .`、`go vet ./...`、`go test -race ./...`、`just build-all`。
 - `runbook deploy --dry-run` 分别验证 `mode: local` 与 `mode: remote` 的计划输出，不触碰文件与远端。
