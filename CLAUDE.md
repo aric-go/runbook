@@ -70,8 +70,8 @@ internal/project/               解析 -c/--cwd、FindRoot 服务命令项目根
 internal/proc/                  PID 原子读写、后台脱离启动、优雅停止与 SIGKILL 兜底、进程组信号转发、健康轮询、日志尾部诊断与持续跟踪
 internal/version/               顶层 version 字节定位、semver 递增、原位替换（含表驱动测试）
 justfile                         构建、运行、上传任务
-__sites__/                       多页 Rspress 文档（mdx + _meta.json + styles/custom.css）
-rspress.config.ts                文档站导航、侧边栏与 base 配置
+__sites__/                       多页 Rspress 文档（mdx + _meta.json + styles/custom.css + public/logo.png）
+rspress.config.ts                文档站 logo、favicon、导航、侧边栏与 base 配置
 docs/requirements/              需求与实施计划（NNN-标题.md）
 ```
 
