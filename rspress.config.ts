@@ -22,6 +22,13 @@ const commandGroups: CommandGroup[] = [
     text: '版本管理',
     commands: [{ text: 'bump · 递增版本', link: '/commands/bump' }],
   },
+  {
+    text: '配置与发布',
+    commands: [
+      { text: 'init · 生成配置', link: '/commands/init' },
+      { text: 'deploy · 构建与发布', link: '/commands/deploy' },
+    ],
+  },
 ];
 
 export default defineConfig({

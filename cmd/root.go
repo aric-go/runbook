@@ -44,6 +44,8 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(newDownCmd())
 	root.AddCommand(newDevCmd())
 	root.AddCommand(newLogsCmd())
+	root.AddCommand(newInitCmd())
+	root.AddCommand(newDeployCmd())
 	return root
 }
 

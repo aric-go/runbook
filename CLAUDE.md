@@ -48,7 +48,7 @@ go test ./...
 go test -v ./...
 go test ./internal/config
 
-# 文档站（需要全局 @rspress/core）
+# 文档站（先 pnpm install）
 pnpm docs:dev
 pnpm docs:build
 pnpm docs:preview
@@ -64,8 +64,12 @@ cmd/start.go                    start 命令（别名 up，后台启动 apps/ser
 cmd/down.go                     down 命令（别名 dw，SIGTERM/SIGKILL 停止后台服务并清理 PID）
 cmd/dev.go                      dev 命令（别名 d，前台 bun run dev、进程组信号转发与退出码透传）
 cmd/logs.go                     logs 命令（别名 l，纯 Go 跟踪 .run/server.log）
+cmd/init.go                     init 命令（别名 i，从内嵌模板生成项目根 runbook.yml）
+cmd/deploy.go                   deploy 命令（别名 dp，读取 runbook.yml 执行构建与本机/远端发布）
 internal/config/config.go       InitConfig()，用 go:embed 读取 strings.yml
+internal/config/project.go      LoadProject / ValidateDeploy，独立 viper 实例读取 runbook.yml
 internal/config/assets/strings.yml   banner / welcome / description 与命令文案
+internal/config/assets/runbook.yml.tpl   runbook init 使用的项目级配置模板
 internal/project/               解析 -c/--cwd、FindRoot 服务命令项目根、固定路径常量
 internal/proc/                  PID 原子读写、后台脱离启动、优雅停止与 SIGKILL 兜底、进程组信号转发、健康轮询、日志尾部诊断与持续跟踪
 internal/version/               顶层 version 字节定位、semver 递增、原位替换（含表驱动测试）
@@ -77,7 +81,7 @@ docs/requirements/              需求与实施计划（NNN-标题.md）
 
 **版本**：源码默认值 `1.0.0` 只是 fallback；构建时由 `-ldflags "-X cmd.version=$(vst show)"` 注入，版本来源见 `vstamp.yaml`（读 `package.json`）。不要在命令里写死版本。
 
-**配置**：`//go:embed assets/strings.yml` 把文案编译进二进制，`InitConfig()` 用 `viper.ReadConfig(f)` 从 embed.FS 读取。当前没有外部配置文件；用户级配置若需要，约定位置为 `~/.config/<cli_name>/config.yml`。
+**配置**：`//go:embed assets/strings.yml` 把文案编译进二进制，`InitConfig()` 用 `viper.ReadConfig(f)` 从 embed.FS 读取。`init` / `deploy` 按需读取项目根 `runbook.yml`（入 git，仅放非敏感配置，无 `version` 字段，按子命令分段，由 `runbook init` 从 `assets/runbook.yml.tpl` 生成）；`config.LoadProject` 使用独立 `*viper.Viper` 实例，不污染全局文案配置，其余 5 个命令保持零配置可用。部署参数不读环境变量。
 
 **文档站**：Rspress 2 多页文档（参考 `aric-go/gfl`），结构为 `__sites__/index.mdx`（介绍）、`quick-start.mdx`、`commands/*.mdx`、`faq.mdx`、`_meta.json` 与 `styles/custom.css`；导航与侧边栏集中在根目录 `rspress.config.ts`（`defineConfig` 来自本地 `@rspress/core`）。依赖由 `package.json` / `pnpm-lock.yaml` 管理，本地先 `pnpm install` 再运行 `pnpm docs:dev` / `docs:build` / `docs:preview`；`--base /runbook/` 已写进 package.json 脚本。发布工作流为 `.github/workflows/docs.yml`（`pnpm install --frozen-lockfile` → `pnpm docs:build` → Pages），Pages source 设为 GitHub Actions。
 

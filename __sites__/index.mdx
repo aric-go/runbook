@@ -1,19 +1,20 @@
 ---
 overview: true
 title: 介绍
-description: runbook —— 零配置、单二进制的跨项目任务 CLI
+description: runbook —— 单二进制的跨项目任务 CLI
 ---
 
 # runbook
 
-`runbook` 是一个基于 Go 的命令行工具，用固定约定收敛跨项目重复的生命周期任务：版本号递增、前台开发、后台服务启停与日志跟踪。它不引入任何项目级配置文件，一个二进制即可在多个结构一致的项目中复用。
+`runbook` 是一个基于 Go 的命令行工具，用固定约定收敛跨项目重复的生命周期任务：版本号递增、前台开发、后台服务启停、日志跟踪与发布。`bump` / `dev` / `start` / `down` / `logs` 零配置即用，`init` / `deploy` 按需读取项目根 `runbook.yml`。
 
 ## 特性
 
-- **零配置文件**：项目根 `runbook.yml` 之类的配置一律不需要；`bump` 只作用于当前目录的 `package.json`，服务命令按固定约定定位项目根
+- **零配置起步、按需配置**：前 5 个命令只依赖固定目录约定；`init` 生成随项目进 git 的 `runbook.yml`，按子命令分段、不读部署环境变量
 - **纯 Go 版本号递增**：不依赖 `npm` / `node` / `bun`，支持 `--preid` 预发布规则，原位替换顶层 `version` 且严格保留 key 顺序与格式
 - **完整的服务生命周期**：`start` 后台脱离启动并轮询健康检查，`down` 优雅停止并 `SIGKILL` 兜底，`logs` 纯 Go 跟踪日志
 - **进程组信号转发**：`dev` 将 `SIGINT` / `SIGTERM` 转发到整个子进程组，Ctrl-C 时前后端一起退出
+- **配置驱动的发布**：`deploy` 从 `runbook.yml` 读取本机/远端参数，支持 `-n/--dry-run` 预演、字段安全校验与显式 `rsync --delete`
 - **单二进制、跨平台**：macOS / Linux / Windows 均可编译；Windows 仅保证编译通过，后台服务控制为 Unix-only
 - **帮助即速查**：`runbook --help` 在每个命令后直接展示 `[alias: ...]`
 
@@ -58,6 +59,8 @@ just windows-build     # dist/runbook-windows-amd64.exe
 | [down](/commands/down) | `dw` | 优雅停止后台服务，必要时 `SIGKILL` 兜底 |
 | [logs](/commands/logs) | `l` | 纯 Go 跟踪 `.run/server.log` |
 | [bump](/commands/bump) | `bv` | 纯 Go 递增当前目录 `package.json` 顶层 `version` |
+| [init](/commands/init) | `i` | 在项目根生成 `runbook.yml` |
+| [deploy](/commands/deploy) | `dp` | 按 `runbook.yml` 执行版本递增、构建与本机/远端发布 |
 
 完整参数见[命令参考](/commands)。
 
@@ -66,7 +69,7 @@ just windows-build     # dist/runbook-windows-amd64.exe
 ```text
 ├── cmd/                  # Cobra 命令定义
 ├── internal/
-│   ├── config/           # go:embed 读取 strings.yml 文案
+│   ├── config/           # go:embed 读取 strings.yml 文案、runbook.yml.tpl 模板与项目配置加载
 │   ├── project/          # 项目根定位与固定路径常量
 │   ├── proc/             # PID、信号、健康轮询与日志跟踪
 │   └── version/          # 顶层 version 字节定位与 semver 递增

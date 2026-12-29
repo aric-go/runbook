@@ -1,15 +1,16 @@
 # 002 - runbook 实施计划（零配置 · 最小命令集）
 
-> 目标：用一个 Go 单二进制收敛跨项目重复的高频任务命令，不引入任何配置文件。
-> 参考样本：`konstaui-bun-starter`（`justfile` 86 行 + `bin/` 4 个脚本）。
+> 目标：用一个 Go 单二进制收敛跨项目重复的高频任务命令。
+> 参考样本：`konstaui-bun-starter`（`justfile` + `bin/` 脚本）。
+> 注：§1 的「零配置文件 / 5 命令」为首期约束，后续为 `init` / `deploy` 做了有意识修订，见 [deploy 子命令设计](../superpowers/specs/2026-12-29-deploy-command-design.md)。
 
 ---
 
-## 1. 三条硬约束
+## 1. 首期三条硬约束
 
-1. **零配置文件**：不引入 `runbook.yml`，不读 `~/.config/runbook/config.yml`，不做配置加载与 schema 版本管理。现有 Viper 仅继续读取 `go:embed` 的 `strings.yml` 文案。
+1. **零配置文件**：前 5 个命令不读任何项目级或用户级配置文件；Viper 仅读取 `go:embed` 的 `strings.yml` 文案。后续 `init` / `deploy` 按需加载项目根 `runbook.yml`（入 git、无 `version` 字段、按子命令分段），不影响前 5 个命令的零配置行为。
 2. **`bump` 必须存在且零 Node 依赖**：不调用 `npm version` / `bun` / `node`，用 Go 标准库直接完成版本号递增，保证在没有 npm 的机器上可用。
-3. **最小命令集**：首期只做 5 个命令 —— `bump`、`dev`、`start`、`down`、`logs`。不做 `init`、`status`、`build`、`typecheck`、`lint`、`serve`、`deploy`、`db` 及自定义命令转发。
+3. **最小命令集**：首期只做 5 个命令 —— `bump`、`dev`、`start`、`down`、`logs`。后续新增 `init`（别名 `i`）与 `deploy`（别名 `dp`），仍不做 `status`、`build`、`typecheck`、`lint`、`serve`、`db` 及自定义命令转发。
 
 ---
 
@@ -192,9 +193,11 @@ internal/
 | `just up [prod]` | `runbook start` / `up` `[--prod]` |
 | `just down` / `dw` | `runbook down` / `dw` |
 | `just logs 200` / `l` | `runbook logs -n 200` / `l` |
+| `just deploy [target] [level]` / `dp` | `runbook deploy [target] [level]` / `dp`（读取项目根 `runbook.yml`） |
+| `./bin/deploy` | `runbook deploy`（删除 `bin/deploy`，配置迁至 `runbook.yml`） |
 
 ---
 
 ## 8. 下一步
 
-全部 5 个命令（`bump` / `dev` / `start` / `down` / `logs`）均已实现并验证，文档已同步。下一步：在 1~2 个真实项目（如 `konstaui-bun-starter`）按 §7 迁移映射做端到端替换验证。
+全部 7 个命令（`bump` / `dev` / `start` / `down` / `logs` / `init` / `deploy`）均已实现并验证，文档已同步。剩余工作：在 1~2 个真实项目（如 `konstaui-bun-starter`）按 §7 迁移映射做端到端验证，并按需迭代 `runbook.yml` 的其他子命令配置段。

@@ -1,0 +1,100 @@
+---
+title: deploy
+description: 读取 runbook.yml 完成版本递增、生产构建与本机/远端发布
+---
+
+# deploy
+
+读取项目根 `runbook.yml` 的 `deploy:` 段，一次性完成配置与依赖校验，再按目标执行「版本号递增 → 生产构建 → 服务启停 / 远端发布」。不读取任何部署环境变量。
+
+别名：`dp`
+
+## 语法
+
+```bash
+runbook deploy [target] [level] [flags]
+runbook dp web minor
+```
+
+## 参数
+
+| 参数 | 短名 | 说明 |
+|------|------|------|
+| `[target]` | — | `all`（默认）\| `web` \| `api`，覆盖 `deploy.target` |
+| `[level]` | — | `patch`（默认）\| `minor` \| `major`，覆盖 `deploy.level` |
+| `--dry-run` | `-n` | 只做配置与依赖校验并打印计划，不产生副作用 |
+
+全局参数：`-c/--cwd`、`-V/--verbose`。
+
+## 配置文件
+
+由 [`runbook init`](/commands/init) 生成项目根 `runbook.yml`，按子命令分段，无 `version` 字段，纳入 git 管理：
+
+```yaml
+deploy:
+  mode: local                 # local | remote
+  target: all                 # all | web | api
+  level: patch                # patch | minor | major
+  local:
+    api_port: 3300
+    health_path: /health
+    health_timeout: 10s
+    env_file: apps/server/.env.production
+  remote:                     # mode: remote 时使用
+    host: prod                # ssh 别名
+    app_dir: /srv/konstaui-bun-starter
+    web_dir: /var/www/example.com
+    service: konstaui-bun-starter-api
+    public_url: https://example.com
+    api_port: 3300
+    health_path: /health
+    health_timeout: 30s
+    bun_registry: https://registry.npmmirror.com
+    rsync_delete: false
+```
+
+优先级：位置参数 `$1` / `$2` > `deploy.target` / `deploy.level` > 内置默认值。旧的 `DEPLOY_*` / `BUN_REGISTRY` / `API_PORT` 环境变量会被提示并忽略。
+
+## 校验规则
+
+执行前一次性完成，任一失败即返回且不触碰文件与远端：
+
+1. `runbook.yml` 存在且包含 `deploy:` 段；其他未知顶层段忽略（向前兼容）。
+2. `mode` / `target` / `level` 枚举校验。
+3. 按 `mode × target` 校验条件必填：`mode: local` 要求 `local.api_port`、`local.env_file` 存在；`mode: remote` 要求 `remote.host`、`remote.web_dir`，`all` / `api` 还要求 `remote.app_dir`、`remote.service`。
+4. 远端字符串字段禁止空白、引号与 shell 元字符（`;`、`$`、反引号、换行等）。
+5. 依赖预检：本机 `runbook` / `bun` / `curl` / `git`，远端额外 `ssh` / `rsync`。
+
+## 执行行为
+
+| 阶段 | `mode: local` | `mode: remote` |
+|------|---------------|----------------|
+| 版本递增 | `target ∈ {web, all}` 时纯 Go 递增 `apps/web/package.json` 并提交 `chore(release): vX.Y.Z` | 同左 |
+| 前端构建 | `bun run build:prod` → `apps/web/dist` | 同左 |
+| 服务启停 | `target ∈ {api, all}` 时停止旧进程、以 `NODE_ENV=production` 后台启动并轮询 `/health` | `ssh` / `rsync` 同步静态产物与后端代码、远端 `bun install`、`systemctl restart`、轮询远端 `/health` |
+| 公网验收 | — | `public_url` 非空时额外检查 `<public_url>/health`，失败仅警告 |
+
+- 所有外部命令使用参数数组执行，不拼接 shell 字符串。
+- `rsync --delete` 默认关闭，仅在 `remote.rsync_delete: true` 时启用；同步后端时排除 `.env`、`.env.production`、`node_modules`、`data/`、`.run/`、`dist/`。
+- 版本提交先于构建（沿用既有脚本行为），不做自动回滚。
+
+## 使用示例
+
+```bash
+runbook init                     # 首次生成 runbook.yml
+runbook deploy -n                # 预演本机部署计划
+runbook deploy                   # 按配置执行本机生产验证
+runbook dp web minor             # 只发前端，版本级别 minor
+runbook deploy api patch         # 只重启后端，不递增版本
+```
+
+## 注意
+
+- `runbook.yml` 纳入 git 但仍只存储非敏感配置；密钥、证书等留在 `.env.production` 等被忽略的文件中
+- 远端模式依赖目标主机已安装 `bun`、`rsync`、`systemctl` 且部署用户具备相应权限；先用 `deploy -n` 核对命令再真实执行
+- Windows 上远端模式因缺少 `ssh` / `rsync` 会在依赖预检阶段报错
+
+## 相关
+
+- [init](/commands/init)
+- [命令总览](/commands)

@@ -1,0 +1,52 @@
+---
+title: init
+description: 在项目根生成 runbook.yml 配置文件
+---
+
+# init
+
+从二进制内嵌模板 `internal/config/assets/runbook.yml.tpl` 在项目根生成 `runbook.yml`。该文件随项目进 git，只放非敏感配置，凭据仍留在被 gitignore 的 `.env.production` 等文件中。
+
+别名：`i`
+
+## 语法
+
+```bash
+runbook init [flags]
+runbook i -f
+```
+
+## 参数
+
+| 参数 | 短名 | 说明 |
+|------|------|------|
+| `--force` | `-f` | 目标文件已存在时允许覆盖；默认拒绝覆盖并提示使用 `-f` |
+
+全局参数：`-c/--cwd`、`-V/--verbose`。
+
+## 行为
+
+1. 从 `-c/--cwd`（默认 `.`）向上定位项目根（需含 `package.json`、`apps/web/package.json`、`apps/server/`）。
+2. 检查 `<root>/runbook.yml`：已存在且未指定 `-f/--force` 时报错退出，不修改文件。
+3. 将内嵌模板原样写入 `<root>/runbook.yml`，stdout 输出生成路径。
+
+模板提供 `deploy:` 段的本机最小配置（`mode: local`、`target: all`、`level: patch`、`local` 段），远端示例以注释给出；文件不含 `version` 字段。
+
+## 使用示例
+
+```bash
+runbook init          # 首次生成
+runbook i -f          # 覆盖已有配置（改动会体现在 git diff 中）
+runbook -c /path/to/project init
+```
+
+## 注意
+
+- 不做交互式向导，也不自动探测端口 / 服务名 / 远端目录；生成后按项目实际值编辑
+- 不额外维护 `runbook.example.yml`，避免两份模板漂移；`init` 是配置文件的唯一生成入口
+- 生成文件默认可直接通过 `runbook deploy -n` 的校验（前提是 `apps/server/.env.production` 存在）
+
+## 相关
+
+- [deploy](/commands/deploy)
+- [命令总览](/commands)

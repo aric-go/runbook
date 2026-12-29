@@ -5,7 +5,7 @@ description: runbook 全部命令、全局参数与使用示例
 
 # 命令参考
 
-`runbook` 提供 5 个命令，覆盖版本递增、前台开发与后台服务生命周期。每个命令都有别名，并在根帮助的 `Available Commands` 中以 `[alias: ...]` 直接显示。
+`runbook` 提供 7 个命令：前 5 个零配置覆盖版本递增、前台开发与后台服务生命周期；`init` / `deploy` 按需读取项目根 `runbook.yml` 完成配置生成与发布。每个命令都有别名，并在根帮助的 `Available Commands` 中以 `[alias: ...]` 直接显示。
 
 ## 全局参数
 
@@ -33,7 +33,14 @@ description: runbook 全部命令、全局参数与使用示例
 |------|------|------|
 | [bump](/commands/bump) | `bv` | 纯 Go 递增当前目录 `package.json` 顶层 `version` |
 
+## 配置与发布
+
+| 命令 | 别名 | 作用 |
+|------|------|------|
+| [init](/commands/init) | `i` | 从内嵌模板生成项目根 `runbook.yml` |
+| [deploy](/commands/deploy) | `dp` | 按 `runbook.yml` 执行版本递增、生产构建与本机/远端发布 |
+
 ## 相关
 
-- [快速开始](/quick-start)：按顺序走通 5 个命令
+- [快速开始](/quick-start)：按顺序走通常用命令
 - [常见问题](/faq)：目录定位、预发布规则与故障排查

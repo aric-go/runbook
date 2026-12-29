@@ -20,5 +20,15 @@
     "items": [
       { "type": "custom-link", "label": "bump · 递增版本", "link": "/commands/bump" }
     ]
+  },
+  {
+    "type": "custom-link",
+    "label": "配置与发布",
+    "collapsible": true,
+    "collapsed": false,
+    "items": [
+      { "type": "custom-link", "label": "init · 生成配置", "link": "/commands/init" },
+      { "type": "custom-link", "label": "deploy · 构建与发布", "link": "/commands/deploy" }
+    ]
   }
 ]

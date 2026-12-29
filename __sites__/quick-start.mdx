@@ -19,8 +19,12 @@ runbook --help
 ```text
 Available Commands:
   bump        Bump the top-level version in package.json [alias: bv]
+  completion  Generate the autocompletion script for the specified shell
+  deploy      Build and deploy from runbook.yml [alias: dp]
   dev         Run bun run dev in the foreground [alias: d]
   down        Stop the background server [alias: dw]
+  help        Help about any command
+  init        Generate runbook.yml in the project root [alias: i]
   logs        Follow the background server log [alias: l]
   start       Start the backend server in the background [alias: up]
 ```
@@ -74,6 +78,19 @@ runbook dw -g 2s          # 延长宽限期
 ```
 
 详见 [logs](/commands/logs) 与 [down](/commands/down)。
+
+## 6. 生成配置与发布
+
+需要版本发布与生产部署时，先生成项目级配置 `runbook.yml`（随项目进 git，只放非敏感配置）：
+
+```bash
+runbook init                     # 生成 runbook.yml，按需编辑
+runbook deploy -n                # 预演计划，不修改文件与远端
+runbook deploy                   # 版本递增 + 生产构建 + 本机生产验证
+runbook dp web minor             # 位置参数覆盖目标与版本级别
+```
+
+详见 [init](/commands/init) 与 [deploy](/commands/deploy)。
 
 ## 全局参数
 

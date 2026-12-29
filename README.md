@@ -2,7 +2,7 @@
 
 > Reusable Go CLI for project tasks, releases, and daemon lifecycle.
 
-零配置、单二进制的 Go CLI，用固定约定收敛跨项目重复的任务命令。当前已实现 `dev`（前台开发）、`start` / `down` / `logs`（后台服务生命周期）与 `bump`（纯 Go 版本号递增，无需 npm / node / bun）。
+单二进制的 Go CLI，用固定约定收敛跨项目重复的任务命令。`bump` / `dev` / `start` / `down` / `logs` 保持零配置可用；`init` / `deploy` 按需读取项目根 `runbook.yml`（随项目进 git，不读部署环境变量）。
 
 ## 安装
 
@@ -126,10 +126,45 @@ runbook logs -n 0       # 只跟踪新增内容
 | --- | --- |
 | `-n, --lines <int>` | 初始输出的行数，默认 `100`；`0` 表示不输出历史行 |
 
+## `init`（别名 `i`）
+
+从内嵌模板 `internal/config/assets/runbook.yml.tpl` 在项目根生成 `runbook.yml`：
+
+```sh
+runbook init          # 生成 runbook.yml；已存在时报错
+runbook i -f          # 覆盖已存在的文件
+```
+
+生成文件按子命令分段，当前包含 `deploy:` 段（`mode` / `target` / `level` / `local`，远端示例以注释给出），不含 `version` 字段；文件随项目进 git，只放非敏感配置，凭据留在被 gitignore 的 `.env.production`。
+
+| Flag | 说明 |
+| --- | --- |
+| `-f, --force` | 允许覆盖已存在的 `runbook.yml` |
+
+## `deploy`（别名 `dp`）
+
+读取项目根 `runbook.yml` 的 `deploy:` 段，校验后按目标执行「版本号递增 → 生产构建 → 服务启停 / 远端发布」：
+
+- `mode: local`：调用 `internal/version` 递增 `apps/web/package.json` 并提交 `chore(release): vX.Y.Z`，`bun run build:prod`，再复用 `internal/proc` 以 `NODE_ENV=production` 重启后端并轮询健康检查。
+- `mode: remote`：额外通过 `ssh` / `rsync` 同步静态产物与后端代码、安装依赖、`systemctl restart` 并验收远端 `/health`；`rsync --delete` 默认关闭，由 `deploy.remote.rsync_delete` 显式开启。
+- `-n/--dry-run` 只做配置与依赖预检并打印计划，不产生副作用；旧 `DEPLOY_*` / `BUN_REGISTRY` / `API_PORT` 环境变量会被提示并忽略。
+
+```sh
+runbook init                     # 首次生成配置
+runbook deploy -n                # 预演计划
+runbook deploy                   # 按 deploy.target / deploy.level 执行
+runbook dp web minor             # 位置参数覆盖目标与版本级别
+```
+
+| Flag | 说明 |
+| --- | --- |
+| `-n, --dry-run` | 只打印将要执行的步骤与命令，不修改文件与远端 |
+
 ## 设计与计划
 
-- [实施计划](docs/requirements/002-implementation-plan.md)：零配置约定、命令规格与真实项目迁移验证。
-- 帮助文案集中在 `internal/config/assets/strings.yml`，由 Viper 读取内嵌文案，不依赖外部配置文件。
+- [实施计划](docs/requirements/002-implementation-plan.md)：命令规格与真实项目迁移验证（含按需加载 `runbook.yml` 的修订说明）。
+- [deploy 子命令设计](docs/superpowers/specs/2026-12-29-deploy-command-design.md)：`init` / `deploy` 的配置契约、校验规则与执行编排。
+- 帮助文案集中在 `internal/config/assets/strings.yml`，由 Viper 读取内嵌文案。
 
 ## 开发
 
