@@ -419,6 +419,12 @@ func (r *deployRunner) deployRemote() error {
 			return err
 		}
 		branch = b
+	} else if local, err := r.localBranch(); err != nil {
+		return err
+	} else if local != branch {
+		// The push check reads @{u} of the checked-out branch, so pinning another
+		// branch in runbook.yml would silently deploy something else.
+		return fmt.Errorf("deploy.remote.branch is %q but %q is checked out; check out %q or leave branch empty to follow the current branch", branch, local, branch)
 	}
 	r.step("deploy %s -> %s:%s", branch, rm.Host, rm.AppDir)
 
