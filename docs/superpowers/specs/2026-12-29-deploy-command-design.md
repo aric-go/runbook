@@ -58,11 +58,11 @@
 
 模板内容为 `002-deploy-config.md` §3 的**本机最小配置**（`deploy.mode: local`、`target: all`、`level: patch`、`local` 段），远端段以注释形式给出示例，用户按需启用。模板不含 `version` 字段。
 
-**取舍**：不额外维护仓库根目录的 `runbook.example.yml`，避免两份模板漂移；`init` 是配置文件的唯一生成入口，模板随二进制版本一起演进。`runbook.yml` 仍入目标项目 `.gitignore`（含主机与目录信息）。
+**取舍**：不额外维护仓库根目录的 `runbook.example.yml`，避免两份模板漂移；`init` 是配置文件的唯一生成入口，模板随二进制版本一起演进。`runbook.yml` 纳入目标项目 git 管理（**不加入 `.gitignore`**），与代码一同版本化、可审查；文件内只放非敏感配置，凭据仍留在各自被忽略的 `.env.production` 等文件中。
 
 ### 3. 项目级配置加载
 
-- **文件**：项目根 `runbook.yml`（入 `.gitignore`），由 `runbook init` 生成。无 `version` 字段。
+- **文件**：项目根 `runbook.yml`（纳入 git 版本控制，不加入 `.gitignore`），由 `runbook init` 生成。无 `version` 字段。
 - **定位**：从 `-c/--cwd` 出发调用 `internal/project.FindRoot` 定位项目根，再读取根目录 `runbook.yml`；`deploy.local.env_file` 等相对路径均相对项目根解析。
 - **与内置文案隔离**：`internal/config/config.go` 的 `InitConfig()` 继续用 `//go:embed` 读取全局 `strings.yml`。新增 `config.LoadProject(root string)`，使用**独立的 `*viper.Viper` 实例**读取 `runbook.yml` 并反序列化为强类型结构，不向全局 viper 合并，避免键污染与命令文案被覆盖。
 
@@ -145,7 +145,7 @@ type RemoteConfig struct {
 | `docs/requirements/002-implementation-plan.md` | 修订 §1 硬约束与 §7 迁移表（增加 `just deploy` → `runbook deploy`） |
 | `__sites__/` | 新增 `commands/init.mdx` 与 `commands/deploy.mdx`、更新两份 `_meta.json`、`index.mdx` 命令速览与 `rspress.config.ts` 的 `commandGroups` |
 | `README.md` | 命令列表补充 `init` / `deploy` 与 `runbook.yml` 说明 |
-| 样本项目 `konstaui-bun-starter` | `justfile` 薄包装改为 `runbook deploy`；删除 `bin/deploy`；运行 `runbook init` 生成 `runbook.yml`、`.gitignore` 加入 `runbook.yml`；清理 `AGENTS.md` / `README.md` 中的 `DEPLOY_*` 说明 |
+| 样本项目 `konstaui-bun-starter` | `justfile` 薄包装改为 `runbook deploy`；删除 `bin/deploy`；运行 `runbook init` 生成 `runbook.yml` 并提交进 git（不动 `.gitignore`）；清理 `AGENTS.md` / `README.md` 中的 `DEPLOY_*` 说明 |
 
 ---
 
