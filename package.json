@@ -6,8 +6,8 @@
   "license": "MIT",
   "scripts": {
     "release": "release-it",
-    "docs:dev": "rspress dev __sites__ --base /runbook/",
-    "docs:build": "rspress build __sites__ --base /runbook/",
-    "docs:preview": "rspress preview __sites__ --base /runbook/"
+    "docs:dev": "rspress dev --base /runbook/",
+    "docs:build": "rspress build --base /runbook/",
+    "docs:preview": "rspress preview --base /runbook/"
   }
 }

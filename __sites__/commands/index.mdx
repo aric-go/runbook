@@ -1,0 +1,39 @@
+---
+title: 命令参考
+description: runbook 全部命令、全局参数与使用示例
+---
+
+# 命令参考
+
+`runbook` 提供 5 个命令，覆盖版本递增、前台开发与后台服务生命周期。每个命令都有别名，并在根帮助的 `Available Commands` 中以 `[alias: ...]` 直接显示。
+
+## 全局参数
+
+所有命令都支持以下参数：
+
+| 参数 | 短名 | 说明 |
+|------|------|------|
+| `--cwd <dir>` | `-c` | 工作目录，默认 `.`；不调用 `os.Chdir`，仅用作路径基准 |
+| `--verbose` | `-V` | 诊断信息输出到 stderr |
+| `--help` | `-h` | 显示命令帮助 |
+| `--version` | `-v` | 显示构建时注入的版本号 |
+
+## 开发与运维
+
+| 命令 | 别名 | 作用 |
+|------|------|------|
+| [dev](/commands/dev) | `d` | 前台执行 `bun run dev` 并转发进程组信号 |
+| [start](/commands/start) | `up` | 后台启动 `apps/server` 并轮询健康检查 |
+| [down](/commands/down) | `dw` | 停止后台服务，必要时 `SIGKILL` 兜底 |
+| [logs](/commands/logs) | `l` | 纯 Go 跟踪 `.run/server.log` |
+
+## 版本管理
+
+| 命令 | 别名 | 作用 |
+|------|------|------|
+| [bump](/commands/bump) | `bv` | 纯 Go 递增当前目录 `package.json` 顶层 `version` |
+
+## 相关
+
+- [快速开始](/quick-start)：按顺序走通 5 个命令
+- [常见问题](/faq)：目录定位、预发布规则与故障排查

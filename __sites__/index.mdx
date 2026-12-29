@@ -1,0 +1,82 @@
+---
+overview: true
+title: 介绍
+description: runbook —— 零配置、单二进制的跨项目任务 CLI
+---
+
+# runbook
+
+`runbook` 是一个基于 Go 的命令行工具，用固定约定收敛跨项目重复的生命周期任务：版本号递增、前台开发、后台服务启停与日志跟踪。它不引入任何项目级配置文件，一个二进制即可在多个结构一致的项目中复用。
+
+## 特性
+
+- **零配置文件**：项目根 `runbook.yml` 之类的配置一律不需要；`bump` 只作用于当前目录的 `package.json`，服务命令按固定约定定位项目根
+- **纯 Go 版本号递增**：不依赖 `npm` / `node` / `bun`，支持 `--preid` 预发布规则，原位替换顶层 `version` 且严格保留 key 顺序与格式
+- **完整的服务生命周期**：`start` 后台脱离启动并轮询健康检查，`down` 优雅停止并 `SIGKILL` 兜底，`logs` 纯 Go 跟踪日志
+- **进程组信号转发**：`dev` 将 `SIGINT` / `SIGTERM` 转发到整个子进程组，Ctrl-C 时前后端一起退出
+- **单二进制、跨平台**：macOS / Linux / Windows 均可编译；Windows 仅保证编译通过，后台服务控制为 Unix-only
+- **帮助即速查**：`runbook --help` 在每个命令后直接展示 `[alias: ...]`
+
+## 安装
+
+从源码构建并链接到 `/usr/local/bin`：
+
+```bash
+just macos-build && just macos-link
+# 或仅构建当前平台
+just macos-build
+./dist/runbook --help
+```
+
+也可交叉构建 Linux / Windows 产物：
+
+```bash
+just linux-build       # dist/runbook-linux-amd64
+just windows-build     # dist/runbook-windows-amd64.exe
+```
+
+## 约定
+
+`runbook` 把差异收敛到命令行参数，只服务以下固定结构的项目：
+
+| 约定 | 说明 |
+|------|------|
+| 版本号来源 | `bump` 所在目录（或 `-c/--cwd`）的 `package.json` 顶层 `version` |
+| 项目根（服务命令） | 从当前目录向上查找同时含 `package.json`、`apps/web/package.json`、`apps/server/` 的目录 |
+| 后端启动 | 在项目根的 `apps/server` 下执行 `bun src/index.ts` |
+| 端口与健康检查 | 默认 `3300`，`GET http://localhost:<port>/health` |
+| 运行时文件 | `.run/server.pid`、`.run/server.log` |
+
+少量运行期差异通过 flag 覆盖，例如 `-c/--cwd`、`-p/--port`、`-P/--prod`。
+
+## 命令速览
+
+| 命令 | 别名 | 作用 |
+|------|------|------|
+| [dev](/commands/dev) | `d` | 前台执行 `bun run dev`，转发信号到整个进程组 |
+| [start](/commands/start) | `up` | 后台启动后端服务并轮询 `/health` |
+| [down](/commands/down) | `dw` | 优雅停止后台服务，必要时 `SIGKILL` 兜底 |
+| [logs](/commands/logs) | `l` | 纯 Go 跟踪 `.run/server.log` |
+| [bump](/commands/bump) | `bv` | 纯 Go 递增当前目录 `package.json` 顶层 `version` |
+
+完整参数见[命令参考](/commands)。
+
+## 目录
+
+```text
+├── cmd/                  # Cobra 命令定义
+├── internal/
+│   ├── config/           # go:embed 读取 strings.yml 文案
+│   ├── project/          # 项目根定位与固定路径常量
+│   ├── proc/             # PID、信号、健康轮询与日志跟踪
+│   └── version/          # 顶层 version 字节定位与 semver 递增
+├── __sites__/            # 本站 Rspress 文档源
+├── rspress.config.ts     # 文档站配置
+└── justfile              # 构建与本地链接任务
+```
+
+## 下一步
+
+- [快速开始](/quick-start)：五分钟走通版本递增、开发与后台服务流程
+- [命令参考](/commands)：所有命令、参数与示例
+- [常见问题](/faq)：目录定位、预发布规则与故障排查

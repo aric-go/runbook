@@ -1,0 +1,51 @@
+---
+title: logs
+description: 纯 Go 跟踪 .run/server.log，不依赖 tail 命令
+---
+
+# logs
+
+先输出 `.run/server.log` 最近 N 行，再持续轮询新增内容；全程由 Go 标准库实现，不依赖 `tail`。
+
+别名：`l`
+
+## 语法
+
+```bash
+runbook logs [flags]
+runbook l -n 200
+```
+
+## 参数
+
+| 参数 | 短名 | 说明 |
+|------|------|------|
+| `--lines <int>` | `-n` | 初始输出的行数，默认 `100`；必须非负，`0` 表示只跟踪新增内容 |
+
+全局参数：`-c/--cwd`、`-V/--verbose`。
+
+## 行为
+
+1. 从当前目录（或 `-c/--cwd`）向上定位项目根，检查 `.run/server.log` 是否存在；缺失时报错并提示先启动服务。
+2. 输出最近 `--lines` 行，随后以 200ms 间隔轮询追加字节。
+3. 正确处理不完整的尾行（等待换行符到达后输出完整行）与日志截断/轮转。
+4. 收到 `SIGINT` / `SIGTERM`（`Ctrl-C`）时干净退出，退出码 `0`。
+
+## 使用示例
+
+```bash
+runbook logs              # 先输出最近 100 行，再持续跟踪
+runbook l -n 200          # 先看最近 200 行
+runbook logs -n 0         # 只跟踪新增内容
+```
+
+## 注意
+
+- 日志文件由 [start](/commands/start) 追加写入，未启动服务前运行 `logs` 会报错
+- 与 `just logs 200`（调用 `tail -n 200 -f`）行为对齐，但不依赖系统 `tail`
+
+## 相关
+
+- [start](/commands/start)
+- [down](/commands/down)
+- [命令总览](/commands)

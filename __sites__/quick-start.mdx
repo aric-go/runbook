@@ -1,0 +1,91 @@
+---
+title: 快速开始
+description: 五分钟走通 runbook 的版本递增、本地开发与后台服务流程
+---
+
+# 快速开始
+
+本指南以常见的 Bun workspaces 项目（如 `konstaui-bun-starter`）为例，走通 `bump`、`dev`、`start`、`logs`、`down` 五个命令。
+
+## 1. 安装
+
+```bash
+just macos-build && just macos-link
+runbook --help
+```
+
+帮助列表会直接显示每个命令的别名：
+
+```text
+Available Commands:
+  bump        Bump the top-level version in package.json [alias: bv]
+  dev         Run bun run dev in the foreground [alias: d]
+  down        Stop the background server [alias: dw]
+  logs        Follow the background server log [alias: l]
+  start       Start the backend server in the background [alias: up]
+```
+
+## 2. 递增客户端版本
+
+`bump` 只作用于当前目录的 `package.json`，因此先进入客户端包目录：
+
+```bash
+cd apps/web
+runbook bump              # 0.0.0 -> 0.0.1
+runbook bump minor        # 0.0.1 -> 0.1.0
+runbook bump -p beta      # 0.1.0 -> 0.1.1-beta.0
+runbook bump -p beta      # 0.1.1-beta.0 -> 0.1.1-beta.1（仅序号 +1）
+```
+
+也可以从项目根用全局参数指定目录：`runbook -c apps/web bump`。stdout 只输出新版本号，方便脚本捕获；不会打 tag 或自动 commit。详见 [bump](/commands/bump)。
+
+## 3. 前台开发
+
+```bash
+runbook dev
+# 或
+runbook d
+```
+
+命令从当前目录向上定位项目根，前台执行根 `package.json` 的 `dev` 脚本（通常是 `bun run --parallel` 同时拉起前后端）。按 `Ctrl-C` 时信号会转发到整个子进程组，前后端一起退出，退出码原样透传。详见 [dev](/commands/dev)。
+
+## 4. 后台启动服务
+
+```bash
+runbook start             # NODE_ENV=development，端口 3300
+runbook up -P             # 生产模式，要求 apps/server/.env.production
+runbook start -p 3399     # 覆盖端口
+```
+
+启动后 PID 写入 `.run/server.pid`，日志追加到 `.run/server.log`，并轮询 `/health` 直到就绪；失败时自动杀掉子进程、清理 PID 并打印日志尾部。详见 [start](/commands/start)。
+
+## 5. 跟踪日志与停止服务
+
+```bash
+runbook logs              # 先输出最近 100 行再持续跟踪
+runbook l -n 200          # 先看最近 200 行
+```
+
+`logs` 由纯 Go 实现，不依赖 `tail`，按 `Ctrl-C` 干净退出。开发结束后：
+
+```bash
+runbook down              # SIGTERM，500ms 后仍存活则 SIGKILL
+runbook dw -g 2s          # 延长宽限期
+```
+
+详见 [logs](/commands/logs) 与 [down](/commands/down)。
+
+## 全局参数
+
+| 参数 | 短名 | 说明 |
+|------|------|------|
+| `--cwd <dir>` | `-c` | 指定工作目录，默认当前目录；`bump` 直接读写该目录的 `package.json`，服务命令从该目录向上定位项目根 |
+| `--verbose` | `-V` | 输出诊断信息到 stderr（`-v` 已用于 `--version`） |
+| `--help` | `-h` | 显示命令帮助 |
+| `--version` | `-v` | 显示构建时注入的版本号 |
+
+## 遇到问题
+
+- `bump` 提示 `no top-level "version" field found`：确认已在含 `package.json` 的目录执行，或使用 `-c` 指向该目录
+- 服务命令提示 `project root not found`：当前目录向上需同时存在 `package.json`、`apps/web/package.json`、`apps/server/`
+- 更多排查见[常见问题](/faq)

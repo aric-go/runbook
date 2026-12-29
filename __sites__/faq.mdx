@@ -1,0 +1,69 @@
+---
+title: 常见问题
+description: bump、项目根定位、预发布规则与服务生命周期的排查方法
+---
+
+# 常见问题
+
+## `bump` 提示找不到项目根
+
+当前版本已移除向上查找项目根的逻辑：`bump` 只读写**当前目录**（或 `-c/--cwd` 指定目录）的 `package.json`。要递增客户端版本，请进入对应包目录：
+
+```bash
+cd apps/web && runbook bump
+# 或
+runbook -c apps/web bump
+```
+
+## `bump` 提示 `no top-level "version" field found`
+
+`bump` 只识别顶层字符串 `version`，忽略 `scripts.version` 等嵌套字段。请确认目标 `package.json` 含顶层 `"version": "x.y.z"`，且值符合 `major.minor.patch` 或 `major.minor.patch-<preid>.<n>`。
+
+## 如何只让预发布序号 +1
+
+**不要传 `-l/--level`**，只传 `-p/--preid`：
+
+```bash
+runbook bump -p beta      # 1.0.6-beta.0 -> 1.0.6-beta.1
+runbook bump -p beta      # 1.0.6-beta.1 -> 1.0.6-beta.2
+```
+
+显式写 `-l patch -p beta` 会先递增 patch 位，得到 `1.0.7-beta.0`；只执行 `runbook bump` 会退出预发布，得到 `1.0.6`。详见 [bump](/commands/bump)。
+
+## 为什么不用 `npm version`
+
+`runbook` 面向**无 Node/npm 环境**设计，同时避免 Bun workspaces 中 `"workspace:*"` 协议触发 npm 的 `EUNSUPPORTEDPROTOCOL`，以及 npm 重写整个 `package.json` 带来的无关 diff。实现仅用 Go 标准库，顶层 `version` 原地替换，key 顺序与格式严格保持不变。
+
+## 服务命令提示 `project root not found`
+
+`dev` / `start` / `down` / `logs` 会从当前目录（或 `-c/--cwd`）向上查找同时包含以下三者的目录：
+
+```text
+package.json
+apps/web/package.json
+apps/server/
+```
+
+请确认当前位于该项目的任意子目录内，或用 `-c` 指向项目根及子目录。
+
+## `start` 健康检查失败
+
+`start` 在 10s 内轮询 `http://localhost:<port>/health`，失败时会自动杀掉子进程、删除 PID 并打印 `.run/server.log` 尾部 20 行。按日志排查后重试；可按需调整：
+
+```bash
+runbook start -H /ready -t 30s
+runbook logs -n 100
+```
+
+## `-V` 与 `-v` 有什么区别
+
+`-v` 由 Cobra 占用，用于 `--version`；显式的详细诊断输出使用全局 `-V/--verbose`，输出到 stderr，不污染 `bump` 的纯版本号 stdout。
+
+## Windows 支持情况
+
+所有命令均可编译通过（CI / 本地 `just windows-build` 验证）；但后台脱离启动、进程组信号与优雅停止依赖 Unix 信号机制，Windows 下会返回明确的不支持错误。
+
+## 相关
+
+- [命令参考](/commands)
+- [快速开始](/quick-start)

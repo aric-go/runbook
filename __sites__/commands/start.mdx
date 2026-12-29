@@ -1,0 +1,57 @@
+---
+title: start
+description: 后台启动 apps/server 并轮询健康检查
+---
+
+# start
+
+在 `apps/server` 下以 `Setsid` 脱离终端后台启动 `bun src/index.ts`，等待 `/health` 就绪后返回。
+
+别名：`up`
+
+## 语法
+
+```bash
+runbook start [flags]
+runbook up -P
+```
+
+## 参数
+
+| 参数 | 短名 | 说明 |
+|------|------|------|
+| `--prod` | `-P` | 设 `NODE_ENV=production`，要求存在 `apps/server/.env.production`；与 `--env` 冲突时报错 |
+| `--port <int>` | `-p` | 后端端口，默认 `3300` |
+| `--env <name>` | `-e` | `NODE_ENV` 值，默认 `development` |
+| `--health-path <path>` | `-H` | 健康检查路径，默认 `/health` |
+| `--timeout <dur>` | `-t` | 健康检查超时，默认 `10s` |
+
+全局参数：`-c/--cwd`、`-V/--verbose`。
+
+## 执行流程
+
+1. 从当前目录（或 `-c/--cwd`）向上定位项目根。
+2. 若 `.run/server.pid` 存在且进程存活，提示已运行并正常返回（幂等）；若为陈旧 PID 则清理后继续。
+3. 在 `apps/server` 下启动 `bun src/index.ts`，设置 `PORT` 与 `NODE_ENV`，stdout/stderr 追加写入 `.run/server.log`，PID 经临时文件原子写入 `.run/server.pid`。
+4. 轮询 `http://localhost:<port><health-path>`（间隔 250ms）直到 2xx/3xx 或超时；失败时杀掉子进程、清除 PID、打印日志尾部 20 行并返回错误。
+
+## 使用示例
+
+```bash
+runbook start             # 本地，NODE_ENV=development，端口 3300
+runbook up -P             # 生产，需 apps/server/.env.production
+runbook start -p 3399     # 覆盖端口
+runbook start -H /ready -t 3s
+```
+
+## 注意
+
+- `--prod` 只校验 `.env.production` 是否存在，Bun 会根据 `NODE_ENV=production` 自动加载
+- Windows 仅保证编译通过，后台启动在不支持的平台返回明确错误
+- 停止服务用 [down](/commands/down)，查看日志用 [logs](/commands/logs)
+
+## 相关
+
+- [down](/commands/down)
+- [logs](/commands/logs)
+- [命令总览](/commands)

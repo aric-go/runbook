@@ -1,0 +1,51 @@
+---
+title: down
+description: 向后台服务进程组发送 SIGTERM，并在宽限期后用 SIGKILL 兜底
+---
+
+# down
+
+读取 `.run/server.pid`，停止由 [start](/commands/start) 启动的后台服务并清理 PID 文件。
+
+别名：`dw`
+
+## 语法
+
+```bash
+runbook down [flags]
+runbook dw -g 2s
+```
+
+## 参数
+
+| 参数 | 短名 | 说明 |
+|------|------|------|
+| `--grace <dur>` | `-g` | `SIGTERM` 后等待退出的宽限期，默认 `500ms` |
+
+全局参数：`-c/--cwd`、`-V/--verbose`。
+
+## 执行流程
+
+1. 由项目根读取 `.run/server.pid`：文件不存在时输出 `no running server` 并正常返回；进程已不存在时清理残留 PID 并正常返回。
+2. 向服务所在进程组发送 `SIGTERM`（组信号失败时回退单进程），等待 `--grace`。
+3. 仍存活则打印诊断并 `SIGKILL` 兜底，短暂等待后删除 PID 文件。
+
+保留了对 Bun 1.4 后台进程收不到 `SIGTERM` 的兜底处理。
+
+## 使用示例
+
+```bash
+runbook down              # 优雅停止，500ms 宽限期
+runbook dw -g 2s          # 延长宽限期
+```
+
+## 注意
+
+- Windows 仅保证编译通过，进程控制为 Unix-only
+- 若 PID 文件损坏或非数字，`down` 会明确报错且不强行杀进程
+
+## 相关
+
+- [start](/commands/start)
+- [logs](/commands/logs)
+- [命令总览](/commands)

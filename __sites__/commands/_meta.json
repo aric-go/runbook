@@ -1,0 +1,24 @@
+[
+  { "type": "file", "name": "index", "label": "总览" },
+  {
+    "type": "custom-link",
+    "label": "开发与运维",
+    "collapsible": true,
+    "collapsed": false,
+    "items": [
+      { "type": "custom-link", "label": "dev · 前台开发", "link": "/commands/dev" },
+      { "type": "custom-link", "label": "start · 后台启动", "link": "/commands/start" },
+      { "type": "custom-link", "label": "down · 停止服务", "link": "/commands/down" },
+      { "type": "custom-link", "label": "logs · 跟踪日志", "link": "/commands/logs" }
+    ]
+  },
+  {
+    "type": "custom-link",
+    "label": "版本管理",
+    "collapsible": true,
+    "collapsed": false,
+    "items": [
+      { "type": "custom-link", "label": "bump · 递增版本", "link": "/commands/bump" }
+    ]
+  }
+]
