@@ -45,5 +45,5 @@ deploy:
   #   src: ""                          # single 布局填 "."，整仓 rsync；留空走 workspace 上传
   #   excludes: []                     # 留空时 src 非空才使用内置排除清单
   #   db_file: ""                      # 例如 /var/lib/app/app.sqlite3，部署前用 sqlite3 .backup 备份
-  #   backup_dir: backups              # 备份目录，相对 app_dir
+  #   backup_dir: backups              # 备份目录：相对路径挂 app_dir 下，绝对路径原样使用
   #   migrate_script: ""               # 例如 "bun db/migrate.ts"，重启前在远端执行

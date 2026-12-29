@@ -180,7 +180,7 @@ runbook i -f          # 覆盖已存在的文件
 - `mode: local`：复用 `internal/proc` 以 `NODE_ENV=production` 重启后端并轮询健康检查。
 - `mode: remote`：
   - `target: web`：`rsync` 上传 `deploy.web_dist` 到 `deploy.remote.web_dir`。
-  - `target: api`：`deploy.remote.src` 非空时整仓 rsync 到 `app_dir`（single 布局缺省 `.`，用内置排除清单跳过 `.git` / `node_modules` / `.run` / `public` / `.env*` / `*.sqlite3*`），否则保持「`package.json` + `bun.lock` + `apps/server`」的 workspace 上传；随后远端 `bun install`、按 `db_file` 用 `sqlite3 .backup` 备份库、执行 `migrate_script`、`systemctl restart`、验收健康检查。
+  - `target: api`：`deploy.remote.src` 非空时整仓 rsync 到 `app_dir`（single 布局缺省 `.`，用内置排除清单跳过 `.git` / `node_modules` / `.run` / `public` / `.env*` / `*.sqlite3*`），否则保持「`package.json` + `bun.lock` + `apps/server`」的 workspace 上传；随后远端 `bun install`、按 `db_file` 用 `sqlite3 .backup` 备份库、执行 `migrate_script`、`systemctl restart`、验收健康检查。`backup_dir` 写相对路径挂到 `app_dir` 下，写绝对路径则原样使用（适合与库同盘持久化）。
   - `rsync --delete` 默认关闭，由 `deploy.remote.rsync_delete` 显式开启；`deploy.remote.excludes` 可覆盖内置排除清单。
 - `-n/--dry-run` 只做配置与依赖预检并打印计划，不产生副作用；旧 `DEPLOY_*` / `BUN_REGISTRY` / `API_PORT` 环境变量会被提示并忽略。
 

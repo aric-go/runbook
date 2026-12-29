@@ -534,15 +534,19 @@ func (r *deployRunner) syncWorkspaceServer(rm config.RemoteConfig) error {
 // backupRemoteDB snapshots the server-side SQLite file before migrations run.
 // sqlite3's .backup is WAL-safe, unlike a plain cp of the database file.
 func (r *deployRunner) backupRemoteDB(rm config.RemoteConfig) error {
-	backupDir := rm.BackupDir
+	// Relative backup_dir lives under app_dir; an absolute one is used as-is so
+	// backups can sit on the same persistent disk as the database.
+	backupDir := strings.TrimSuffix(rm.BackupDir, "/")
 	if backupDir == "" {
 		backupDir = "backups"
 	}
+	if !strings.HasPrefix(backupDir, "/") {
+		backupDir = rm.AppDir + "/" + backupDir
+	}
 	stamp := time.Now().UTC().Format("20060102-150405")
-	dest := rm.AppDir + "/" + strings.TrimSuffix(backupDir, "/") + "/app-" + stamp + ".sqlite3"
+	dest := backupDir + "/app-" + stamp + ".sqlite3"
 	r.step("backup remote database -> %s", dest)
-	script := "mkdir -p -- " + rm.AppDir + "/" + strings.TrimSuffix(backupDir, "/") +
-		" && sqlite3 " + rm.DBFile + ` ".backup ` + dest + `"`
+	script := "mkdir -p -- " + backupDir + ` && sqlite3 ` + rm.DBFile + ` ".backup ` + dest + `"`
 	if err := r.ssh(rm.Host, script, false); err != nil {
 		return err
 	}
