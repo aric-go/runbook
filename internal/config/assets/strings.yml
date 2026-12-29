@@ -69,7 +69,7 @@ commands:
     short: "Build and deploy from runbook.yml"
     long: |
       Load project-level runbook.yml, validate its deploy section, then bump the web
-      version, build production assets and start/restart the service.
+      version, run the configured build script and start/restart the service.
       Mode local verifies on this machine; mode remote publishes via ssh/rsync/systemd.
       No deployment environment variables are read.
     dry_run: "Print the deploy plan without making changes"

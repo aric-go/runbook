@@ -30,7 +30,7 @@ runbook i -f
 2. 检查 `<root>/runbook.yml`：已存在且未指定 `-f/--force` 时报错退出，不修改文件。
 3. 将内嵌模板原样写入 `<root>/runbook.yml`，stdout 输出生成路径。
 
-模板提供 `deploy:` 段的本机最小配置（`mode: local`、`target: all`、`level: patch`、`local` 段），远端示例以注释给出；文件不含 `version` 字段。
+模板提供 `deploy:` 段的本机最小配置（`mode: local`、`target: all`、`level: patch`、`build_script: bun run build:prod`、`local` 段），远端示例以注释给出；文件不含 `version` 字段。构建脚本由用户按项目实际命令修改，留空则 `deploy` 跳过构建。
 
 ## 使用示例
 

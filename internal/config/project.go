@@ -31,11 +31,12 @@ type ProjectConfig struct {
 }
 
 type DeployConfig struct {
-	Mode   string       `mapstructure:"mode"`
-	Target string       `mapstructure:"target"`
-	Level  string       `mapstructure:"level"`
-	Local  LocalConfig  `mapstructure:"local"`
-	Remote RemoteConfig `mapstructure:"remote"`
+	Mode        string       `mapstructure:"mode"`
+	Target      string       `mapstructure:"target"`
+	Level       string       `mapstructure:"level"`
+	BuildScript string       `mapstructure:"build_script"`
+	Local       LocalConfig  `mapstructure:"local"`
+	Remote      RemoteConfig `mapstructure:"remote"`
 }
 
 type LocalConfig struct {

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -228,13 +229,46 @@ func (r *deployRunner) execute() error {
 	return nil
 }
 
+// runScript executes a user-configured build script from runbook.yml through
+// the platform shell, or prints it in dry-run mode. The script is trusted
+// project configuration (checked into git), unlike remote ssh parameters.
+func (r *deployRunner) runScript(script string) error {
+	if r.dryRun {
+		fmt.Fprintf(r.out, "  $ %s\n", script)
+		return nil
+	}
+	var name string
+	var args []string
+	if runtime.GOOS == "windows" {
+		name, args = "cmd", []string{"/C", script}
+	} else {
+		name, args = "sh", []string{"-c", script}
+	}
+	if r.verbose {
+		fmt.Fprintf(r.errOut, "[deploy] %s %s\n", name, strings.Join(args, " "))
+	}
+	c := exec.Command(name, args...)
+	c.Dir = r.root
+	c.Stdout = r.out
+	c.Stderr = r.errOut
+	if err := c.Run(); err != nil {
+		return fmt.Errorf("build script %q: %w", script, err)
+	}
+	return nil
+}
+
 func (r *deployRunner) bumpAndBuild() error {
 	r.step("bump version (%s)", r.cfg.Level)
 	if err := r.bumpVersion(); err != nil {
 		return err
 	}
+	script := strings.TrimSpace(r.cfg.BuildScript)
+	if script == "" {
+		r.step("skip build (deploy.build_script is empty)")
+		return nil
+	}
 	r.step("build production web assets")
-	return r.run("bun", "run", "build:prod")
+	return r.runScript(script)
 }
 
 func (r *deployRunner) bumpVersion() error {

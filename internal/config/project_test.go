@@ -41,6 +41,40 @@ func TestInitTemplateIsValidLocalConfig(t *testing.T) {
 	if got.Local.APIPort != 3300 || got.Local.HealthTimeout != 10*time.Second {
 		t.Fatalf("unexpected local defaults: %+v", got.Local)
 	}
+	if got.BuildScript != "bun run build:prod" {
+		t.Fatalf("unexpected build_script: %q", got.BuildScript)
+	}
+}
+
+func TestLoadProjectCustomBuildScript(t *testing.T) {
+	dir := t.TempDir()
+	yml := `deploy:
+  mode: local
+  build_script: pnpm build && pnpm build:server
+  local:
+    env_file: apps/server/.env.production
+`
+	if err := os.WriteFile(filepath.Join(dir, ProjectFileName), []byte(yml), 0644); err != nil {
+		t.Fatal(err)
+	}
+	env := filepath.Join(dir, "apps/server/.env.production")
+	if err := os.MkdirAll(filepath.Dir(env), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(env, []byte("NODE_ENV=production\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadProject(dir)
+	if err != nil {
+		t.Fatalf("LoadProject: %v", err)
+	}
+	got, err := loaded.ValidateDeploy(dir)
+	if err != nil {
+		t.Fatalf("ValidateDeploy: %v", err)
+	}
+	if got.BuildScript != "pnpm build && pnpm build:server" {
+		t.Fatalf("unexpected build_script: %q", got.BuildScript)
+	}
 }
 
 func TestLoadProjectMissingFile(t *testing.T) {

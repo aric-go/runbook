@@ -5,6 +5,7 @@ deploy:
   mode: local                          # local | remote
   target: all                          # all | web | api，可被位置参数 $1 覆盖
   level: patch                         # patch | minor | major，可被位置参数 $2 覆盖
+  build_script: bun run build:prod     # 用户可配置的构建脚本；留空则跳过构建
 
   local:
     api_port: 3300

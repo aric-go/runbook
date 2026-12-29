@@ -135,7 +135,7 @@ runbook init          # 生成 runbook.yml；已存在时报错
 runbook i -f          # 覆盖已存在的文件
 ```
 
-生成文件按子命令分段，当前包含 `deploy:` 段（`mode` / `target` / `level` / `local`，远端示例以注释给出），不含 `version` 字段；文件随项目进 git，只放非敏感配置，凭据留在被 gitignore 的 `.env.production`。
+生成文件按子命令分段，当前包含 `deploy:` 段（`mode` / `target` / `level` / `build_script` / `local`，远端示例以注释给出），不含 `version` 字段；文件随项目进 git，只放非敏感配置，凭据留在被 gitignore 的 `.env.production`。
 
 | Flag | 说明 |
 | --- | --- |
@@ -145,7 +145,7 @@ runbook i -f          # 覆盖已存在的文件
 
 读取项目根 `runbook.yml` 的 `deploy:` 段，校验后按目标执行「版本号递增 → 生产构建 → 服务启停 / 远端发布」：
 
-- `mode: local`：调用 `internal/version` 递增 `apps/web/package.json` 并提交 `chore(release): vX.Y.Z`，`bun run build:prod`，再复用 `internal/proc` 以 `NODE_ENV=production` 重启后端并轮询健康检查。
+- `mode: local`：调用 `internal/version` 递增 `apps/web/package.json` 并提交 `chore(release): vX.Y.Z`，在项目根执行用户配置的 `deploy.build_script`（模板默认 `bun run build:prod`，留空则跳过构建），再复用 `internal/proc` 以 `NODE_ENV=production` 重启后端并轮询健康检查。
 - `mode: remote`：额外通过 `ssh` / `rsync` 同步静态产物与后端代码、安装依赖、`systemctl restart` 并验收远端 `/health`；`rsync --delete` 默认关闭，由 `deploy.remote.rsync_delete` 显式开启。
 - `-n/--dry-run` 只做配置与依赖预检并打印计划，不产生副作用；旧 `DEPLOY_*` / `BUN_REGISTRY` / `API_PORT` 环境变量会被提示并忽略。
 

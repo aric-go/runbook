@@ -72,11 +72,12 @@ type ProjectConfig struct {
 }
 
 type DeployConfig struct {
-    Mode   string       `mapstructure:"mode"`   // local | remote
-    Target string       `mapstructure:"target"` // all | web | api
-    Level  string       `mapstructure:"level"`  // patch | minor | major
-    Local  LocalConfig  `mapstructure:"local"`
-    Remote RemoteConfig `mapstructure:"remote"`
+    Mode        string       `mapstructure:"mode"`         // local | remote
+    Target      string       `mapstructure:"target"`       // all | web | api
+    Level       string       `mapstructure:"level"`        // patch | minor | major
+    BuildScript string       `mapstructure:"build_script"` // 用户配置的构建脚本；留空跳过构建
+    Local       LocalConfig  `mapstructure:"local"`
+    Remote      RemoteConfig `mapstructure:"remote"`
 }
 
 type LocalConfig struct {
@@ -122,13 +123,13 @@ type RemoteConfig struct {
 | 阶段 | 本机模式（`mode: local`） | 远端模式（`mode: remote`） |
 |---|---|---|
 | 版本递增 | `target ∈ {web, all}` 时调用 `internal/version` 递增 `apps/web/package.json`（复用 `bump` 逻辑，不启动子进程），并 `git commit -m "chore(release): vX.Y.Z" -- apps/web/package.json` | 同左 |
-| 前端构建 | `bun run build:prod` → `apps/web/dist` | 同左 |
+| 前端构建 | 执行 `deploy.build_script`（默认 `bun run build:prod`，留空跳过构建）→ `apps/web/dist` | 同左，静态产物目录固定 `apps/web/dist` |
 | 服务启停 | `target ∈ {api, all}` 时复用 `internal/proc.Stop` + `Start`，按 `deploy.local` 传入端口、`NODE_ENV=production`、`health_path`、`health_timeout` | `target ∈ {web, all}`：`rsync` 静态产物到 `web_dir`；`target ∈ {api, all}`：`rsync` 代码到 `app_dir/apps/server`、远端 `bun install --production --filter @starter/server --registry=...`、`systemctl restart <service>` |
 | 验收 | 复用 `internal/proc` 的健康轮询，打印 `http://localhost:<api_port><health_path>` | 轮询远端 `http://<host>:<api_port><health_path>`；`public_url` 非空时额外验收公网 `/health`，失败仅警告 |
 
 **关键实现约束**
 
-- 所有外部命令使用 `exec.Command(name, args...)` 参数数组，不拼接 shell 字符串（修复 001 §7.5）；`--dry-run` 输出将执行的命令与参数供人工核对。
+- 除用户配置的 `deploy.build_script` 外，所有外部命令使用 `exec.Command(name, args...)` 参数数组，不拼接 shell 字符串（修复 001 §7.5）；`build_script` 属于随项目进 git 的受信任脚本，通过 `sh -c`（Windows `cmd /C`）执行以支持多步命令；`--dry-run` 输出将执行的命令与参数供人工核对。
 - 版本提交仍先于构建（001 §7.2），沿用现有脚本行为；不做自动回滚（001 §7.7）。
 - 远端 `rsync --delete` 仅在 `deploy.remote.rsync_delete: true` 时启用，默认关闭，避免误删线上文件。
 - 跨平台：本机模式与其他命令一致；远端模式依赖 `ssh` / `rsync`，在 Windows 上预检失败时给出明确错误（与 `start` / `down` 的处理方式一致）。

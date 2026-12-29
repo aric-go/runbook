@@ -35,6 +35,7 @@ deploy:
   mode: local                 # local | remote
   target: all                 # all | web | api
   level: patch                # patch | minor | major
+  build_script: bun run build:prod  # 用户配置的构建脚本；留空则跳过构建
   local:
     api_port: 3300
     health_path: /health
@@ -70,11 +71,12 @@ deploy:
 | 阶段 | `mode: local` | `mode: remote` |
 |------|---------------|----------------|
 | 版本递增 | `target ∈ {web, all}` 时纯 Go 递增 `apps/web/package.json` 并提交 `chore(release): vX.Y.Z` | 同左 |
-| 前端构建 | `bun run build:prod` → `apps/web/dist` | 同左 |
+| 前端构建 | 在项目根通过 shell 执行 `deploy.build_script`（如 `bun run build:prod`）；留空则跳过构建 | 同左，构建后将 `apps/web/dist` 同步到 `web_dir` |
 | 服务启停 | `target ∈ {api, all}` 时停止旧进程、以 `NODE_ENV=production` 后台启动并轮询 `/health` | `ssh` / `rsync` 同步静态产物与后端代码、远端 `bun install`、`systemctl restart`、轮询远端 `/health` |
 | 公网验收 | — | `public_url` 非空时额外检查 `<public_url>/health`，失败仅警告 |
 
-- 所有外部命令使用参数数组执行，不拼接 shell 字符串。
+- 除用户配置的 `build_script` 外，外部命令均使用参数数组执行，不拼接 shell 字符串；`build_script` 属于随项目进 git 的受信任脚本，通过 `sh -c`（Windows 为 `cmd /C`）执行，支持 `&&`、管道等多步命令，`-n` 会原样打印。
+- `build_script` 留空时跳过构建；静态产物目录固定为 `apps/web/dist`，自定义构建脚本需输出到该目录才能被远端模式同步。
 - `rsync --delete` 默认关闭，仅在 `remote.rsync_delete: true` 时启用；同步后端时排除 `.env`、`.env.production`、`node_modules`、`data/`、`.run/`、`dist/`。
 - 版本提交先于构建（沿用既有脚本行为），不做自动回滚。
 
