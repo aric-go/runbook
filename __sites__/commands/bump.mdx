@@ -29,7 +29,7 @@ runbook bv -l patch -p beta
 ## 行为
 
 1. 读取 `package.json`，用 `json.Decoder` 定位顶层 `version` 字符串值的字节区间；嵌套 `version` 字段（如 `dependencies`、`scripts`）会被忽略，同时完整校验 JSON 语法。
-2. 按级别与 `--preid` 计算下一个版本。
+2. 文件没有顶层 `version` 时，先在 `name` 成员之后插入 `"version": "0.0.0"`，再按级别与 `--preid` 计算下一个版本。
 3. 仅替换该值的字节区间并写回，**key 顺序、缩进、换行与其余字节全部原样保留**。
 4. stdout **只输出新版本号**（如 `0.0.1`、`0.0.1-beta.0`），诊断信息走 stderr。
 

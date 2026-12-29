@@ -8,6 +8,7 @@ import (
 	"syscall"
 	"time"
 
+	"runbook/internal/config"
 	"runbook/internal/proc"
 	"runbook/internal/project"
 
@@ -29,7 +30,7 @@ func newDevCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			root, err := project.FindRoot(dir)
+			root, layout, err := project.FindRoot(dir, config.ResolveLayout)
 			if err != nil {
 				return err
 			}
@@ -38,7 +39,8 @@ func newDevCmd() *cobra.Command {
 				return fmt.Errorf("bun not found in PATH: %w", err)
 			}
 
-			child := exec.Command(bun, "run", "dev")
+			script := layout.DevScript
+			child := exec.Command(bun, "run", script)
 			child.Dir = root
 			child.Env = os.Environ()
 			child.Stdin = cmd.InOrStdin()
@@ -48,12 +50,12 @@ func newDevCmd() *cobra.Command {
 				return err
 			}
 			if err := child.Start(); err != nil {
-				return fmt.Errorf("start bun run dev: %w", err)
+				return fmt.Errorf("start bun run %s: %w", script, err)
 			}
 			pid := child.Process.Pid
 			verbose, _ := cmd.Flags().GetBool("verbose")
 			if verbose {
-				fmt.Fprintf(cmd.ErrOrStderr(), "[dev] pid %d, dir %s\n", pid, root)
+				fmt.Fprintf(cmd.ErrOrStderr(), "[dev] pid %d, dir %s, script %s (%s layout)\n", pid, root, script, layout.Kind)
 			}
 
 			sigCh := make(chan os.Signal, 2)

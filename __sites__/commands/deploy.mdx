@@ -5,7 +5,7 @@ description: 读取 runbook.yml 完成版本递增、生产构建与本机/远�
 
 # deploy
 
-读取项目根 `runbook.yml` 的 `deploy:` 段，一次性完成配置与依赖校验，再按目标执行「版本号递增 → 生产构建 → 服务启停 / 远端发布」。不读取任何部署环境变量。
+读取项目根 `runbook.yml` 的 `deploy:` 段（并按 `project.layout` 决定默认值），一次性完成配置与依赖校验，再按目标执行「版本号递增 → 可选构建 → 服务启停 / 远端发布」。不读取任何部署环境变量。
 
 别名：`dp`
 
@@ -35,7 +35,10 @@ deploy:
   mode: local                 # local | remote
   target: all                 # all | web | api
   level: patch                # patch | minor | major
+  bump: true                  # false 跳过版本递增
   build_script: bun run build:prod  # 用户配置的构建脚本；留空则跳过构建
+  version_file: apps/web/package.json  # 递增版本号的文件；single 布局缺省 package.json
+  web_dist: apps/web/dist     # 静态产物目录；single 布局缺省 public
   local:
     api_port: 3300
     health_path: /health
@@ -52,6 +55,11 @@ deploy:
     health_timeout: 30s
     bun_registry: https://registry.npmmirror.com
     rsync_delete: false
+    src: ""                   # single 布局填 "."，整仓 rsync；留空走 workspace 上传
+    excludes: []              # 留空时 src 非空才使用内置排除清单
+    db_file: ""               # 例如 /var/lib/app/app.sqlite3
+    backup_dir: backups       # 备份目录，相对 app_dir
+    migrate_script: ""        # 例如 "bun db/migrate.ts"
 ```
 
 优先级：位置参数 `$1` / `$2` > `deploy.target` / `deploy.level` > 内置默认值。旧的 `DEPLOY_*` / `BUN_REGISTRY` / `API_PORT` 环境变量会被提示并忽略。
@@ -62,7 +70,7 @@ deploy:
 
 1. `runbook.yml` 存在且包含 `deploy:` 段；其他未知顶层段忽略（向前兼容）。
 2. `mode` / `target` / `level` 枚举校验。
-3. 按 `mode × target` 校验条件必填：`mode: local` 要求 `local.env_file` 存在（`api_port` 默认 `3300`、`health_path` 默认 `/health`、`health_timeout` 默认 `10s`）；`mode: remote` 要求 `remote.host`、`remote.web_dir`，`all` / `api` 还要求 `remote.app_dir`、`remote.service`。
+3. 按 `mode × target` 校验条件必填：`mode: local` 的 `local.env_file` 缺省取 `project.start.env_file`（非空时要求存在；single 布局默认不要求），`api_port` / `health_path` 缺省取 `project.start`（缺省 `3300` / `/health`）；`mode: remote` 始终要求 `remote.host`，`web` / `all` 要求 `remote.web_dir`，`api` / `all` 要求 `remote.app_dir`、`remote.service`。
 4. 远端字符串字段禁止空白、引号与 shell 元字符（`;`、`$`、反引号、换行等）。
 5. 依赖预检：本机 `runbook` / `bun` / `curl` / `git`，远端额外 `ssh` / `rsync`。
 
@@ -70,14 +78,15 @@ deploy:
 
 | 阶段 | `mode: local` | `mode: remote` |
 |------|---------------|----------------|
-| 版本递增 | `target ∈ {web, all}` 时纯 Go 递增 `apps/web/package.json` 并提交 `chore(release): vX.Y.Z`；`target: api` 不动版本号 | 同左 |
-| 构建 | `target ∈ {web, all}` 时在项目根通过 shell 执行 `deploy.build_script`（如 `bun run build:prod`）；留空则跳过构建；`target: api` 不触发构建 | 同左，构建后 `target ∈ {web, all}` 时将 `apps/web/dist` 同步到 `web_dir` |
-| 服务启停 | `target ∈ {api, all}` 时停止旧进程、以 `NODE_ENV=production` 后台启动并轮询 `/health` | `target ∈ {web, all}` 上传静态产物；`target ∈ {api, all}` 同步后端代码、远端 `bun install`、`systemctl restart`、轮询远端 `/health` |
+| 版本递增 | `deploy.bump` 为 true（缺省）时纯 Go 递增 `deploy.version_file` 并提交 `chore(release): vX.Y.Z`；为 false 时跳过 | 同左 |
+| 构建 | `deploy.build_script` 非空时在项目根通过 shell 执行（如 `bun run build:prod`）；留空则跳过 | 同左，构建后 `web` / `all` 将 `deploy.web_dist` 同步到 `web_dir` |
+| 服务启停 | `target ∈ {api, all}` 时按 `project.start` 停止旧进程、以 `NODE_ENV=production` 后台启动并轮询健康检查 | `web` / `all` 上传静态产物；`api` / `all` 同步代码（`remote.src` 非空时整仓 rsync，否则 `package.json` + `bun.lock` + `apps/server`）、远端 `bun install`、按 `db_file` 的 `sqlite3 .backup` 备份、执行 `migrate_script`、`systemctl restart`、轮询健康检查 |
 | 公网验收 | — | `public_url` 非空且 `target ≠ api` 时额外检查 `<public_url>/health`，失败仅警告 |
 
 - 除用户配置的 `build_script` 外，外部命令均使用参数数组执行，不拼接 shell 字符串；`build_script` 属于随项目进 git 的受信任脚本，通过 `sh -c`（Windows 为 `cmd /C`）执行，支持 `&&`、管道等多步命令，`-n` 会原样打印。
-- `build_script` 留空时跳过构建；静态产物目录固定为 `apps/web/dist`，自定义构建脚本需输出到该目录才能被远端模式同步。
-- `rsync --delete` 默认关闭，仅在 `remote.rsync_delete: true` 时启用；同步后端时排除 `.env`、`.env.production`、`node_modules`、`data/`、`.run/`、`dist/`。
+- `build_script` 留空时跳过构建；静态产物目录由 `deploy.web_dist` 指定（workspace 缺省 `apps/web/dist`，single 布局 `public`），自定义构建脚本需输出到该目录才能被远端模式同步。
+- `rsync --delete` 默认关闭，仅在 `remote.rsync_delete: true` 时启用；整仓同步（`remote.src` 非空）默认排除 `.git`、`node_modules`、`.run`、`tmp`、`.env`、`.env.production`、`public` 与 `*.sqlite3*`，可用 `remote.excludes` 覆盖。
+- `remote.db_file` 只用于「部署前备份」和给 `migrate_script` 注入 `DATABASE_FILE`，不会把本地库上传覆盖远端；备份走 `sqlite3 .backup`，WAL 模式下比 `cp` 安全。
 - 版本提交先于构建（沿用既有脚本行为），不做自动回滚。
 
 ## 使用示例
@@ -87,7 +96,8 @@ runbook init                     # 首次生成 runbook.yml
 runbook deploy -n                # 预演本机部署计划
 runbook deploy                   # 按配置执行本机生产验证
 runbook dp web minor             # 只发前端，版本级别 minor
-runbook deploy api patch         # 只重启后端，不递增版本
+runbook deploy api patch         # 只重启后端，版本级别 patch
+runbook deploy -n -c /path/to/hono-cms-bun-starter   # 单包项目的预演
 ```
 
 ## 注意

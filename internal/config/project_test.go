@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"runbook/internal/project"
 )
 
 func TestInitTemplateIsValidLocalConfig(t *testing.T) {
@@ -31,7 +33,7 @@ func TestInitTemplateIsValidLocalConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadProject: %v", err)
 	}
-	got, err := cfg.ValidateDeploy(dir)
+	got, err := cfg.ValidateDeploy(dir, project.DefaultLayout())
 	if err != nil {
 		t.Fatalf("ValidateDeploy: %v", err)
 	}
@@ -68,7 +70,7 @@ func TestLoadProjectCustomBuildScript(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadProject: %v", err)
 	}
-	got, err := loaded.ValidateDeploy(dir)
+	got, err := loaded.ValidateDeploy(dir, project.DefaultLayout())
 	if err != nil {
 		t.Fatalf("ValidateDeploy: %v", err)
 	}
@@ -106,7 +108,7 @@ func TestValidateDeployMatrix(t *testing.T) {
 		{"bad mode", ProjectConfig{Deploy: DeployConfig{Mode: "staging"}}, "deploy.mode"},
 		{"bad target", ProjectConfig{Deploy: DeployConfig{Mode: "local", Target: "both"}}, "deploy.target"},
 		{"bad level", ProjectConfig{Deploy: DeployConfig{Mode: "local", Level: "preview"}}, "deploy.level"},
-		{"local missing env", ProjectConfig{Deploy: DeployConfig{Mode: "local"}}, "deploy.local.env_file"},
+		{"local missing env", ProjectConfig{Deploy: DeployConfig{Mode: "local", Local: LocalConfig{EnvFile: "missing/.env.production"}}}, "deploy.local.env_file"},
 		{"remote all ok", ProjectConfig{Deploy: DeployConfig{Mode: "remote", Target: "all", Remote: validRemote}}, ""},
 		{"remote web only", ProjectConfig{Deploy: DeployConfig{Mode: "remote", Target: "web", Remote: RemoteConfig{
 			Host: "prod", WebDir: "/var/www/app", HealthTimeout: 5 * time.Second,
@@ -123,7 +125,7 @@ func TestValidateDeployMatrix(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := tt.cfg.ValidateDeploy(root)
+			got, err := tt.cfg.ValidateDeploy(root, project.DefaultLayout())
 			if tt.wantErr == "" {
 				if err != nil {
 					t.Fatalf("ValidateDeploy error = %v", err)
@@ -140,5 +142,107 @@ func TestValidateDeployMatrix(t *testing.T) {
 				t.Fatalf("want error containing %q, got %v", tt.wantErr, err)
 			}
 		})
+	}
+}
+
+func TestProjectLayoutOverrides(t *testing.T) {
+	dir := t.TempDir()
+	yml := `project:
+  layout: single
+  dev:
+    script: serve
+  start:
+    dir: .
+    entry: app/server.tsx
+    port: 3210
+    health_path: api/health
+    pid_file: tmp/server.pid
+    log_file: tmp/server.log
+    env_file: .env.production
+`
+	if err := os.WriteFile(filepath.Join(dir, ProjectFileName), []byte(yml), 0644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadProject(dir)
+	if err != nil {
+		t.Fatalf("LoadProject: %v", err)
+	}
+	l := cfg.Layout()
+	if l.Kind != project.LayoutSingle {
+		t.Fatalf("kind = %q", l.Kind)
+	}
+	if l.DevScript != "serve" || l.Entry != "app/server.tsx" || l.Port != 3210 {
+		t.Fatalf("unexpected layout: %+v", l)
+	}
+	if l.HealthPath != "/api/health" {
+		t.Fatalf("health path = %q", l.HealthPath)
+	}
+	if l.PidFile != "tmp/server.pid" || l.LogFile != "tmp/server.log" || l.EnvFile != ".env.production" {
+		t.Fatalf("runtime paths not overridden: %+v", l)
+	}
+}
+
+func TestValidateDeploySingleLayout(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "package.json"), []byte(`{"name":"x","version":"0.1.0"}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	yml := `project:
+  layout: single
+  start:
+    port: 3210
+    health_path: /api/health
+deploy:
+  mode: remote
+  target: api
+  remote:
+    host: aly1
+    app_dir: /srv/app
+    service: app
+    db_file: /var/lib/app/app.sqlite3
+    migrate_script: bun db/migrate.ts
+`
+	if err := os.WriteFile(filepath.Join(root, ProjectFileName), []byte(yml), 0644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadProject(root)
+	if err != nil {
+		t.Fatalf("LoadProject: %v", err)
+	}
+	layout := cfg.Layout()
+	got, err := cfg.ValidateDeploy(root, layout)
+	if err != nil {
+		t.Fatalf("ValidateDeploy: %v", err)
+	}
+	if got.VersionFile != project.PackageJSON {
+		t.Fatalf("version_file = %q", got.VersionFile)
+	}
+	if got.Bump == nil || !*got.Bump {
+		t.Fatal("bump should default to true")
+	}
+	if got.Remote.Src != "." {
+		t.Fatalf("src = %q, want .", got.Remote.Src)
+	}
+	if len(got.Remote.Excludes) != len(DefaultExcludes) {
+		t.Fatalf("default excludes not applied: %v", got.Remote.Excludes)
+	}
+	if got.Remote.WebDir != "" {
+		t.Fatalf("web_dir must not be required for api-only deploys: %q", got.Remote.WebDir)
+	}
+	if got.Remote.APIPort != 3210 || got.Remote.HealthPath != "/api/health" {
+		t.Fatalf("layout defaults not inherited: %+v", got.Remote)
+	}
+}
+
+func TestValidateDeployLocalWithoutEnvFile(t *testing.T) {
+	root := t.TempDir()
+	cfg := ProjectConfig{Project: ProjectSection{Layout: project.LayoutSingle},
+		Deploy: DeployConfig{Mode: "local", Target: "api"}}
+	got, err := cfg.ValidateDeploy(root, cfg.Layout())
+	if err != nil {
+		t.Fatalf("single layout must not require an env file: %v", err)
+	}
+	if got.Local.EnvFile != "" {
+		t.Fatalf("env_file = %q, want empty", got.Local.EnvFile)
 	}
 }

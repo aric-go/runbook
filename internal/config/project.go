@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"runbook/internal/project"
+
 	"github.com/spf13/viper"
 )
 
@@ -16,7 +18,16 @@ import (
 var projectAssets embed.FS
 
 // ProjectFileName is the project-level configuration shared by subcommands.
-const ProjectFileName = "runbook.yml"
+const ProjectFileName = project.ProjectFile
+
+// DefaultExcludes keeps code syncs from overwriting remote secrets, runtime
+// state and the SQLite database (which lives on the server, not in git).
+var DefaultExcludes = []string{
+	".git", "node_modules", ".run", "tmp",
+	".env", ".env.production",
+	"public",
+	"*.sqlite3", "*.sqlite3-shm", "*.sqlite3-wal",
+}
 
 // InitTemplate returns the embedded runbook.yml template used by `runbook init`.
 func InitTemplate() ([]byte, error) {
@@ -27,14 +38,40 @@ func InitTemplate() ([]byte, error) {
 // sections are ignored so future commands can add their own without breaking
 // older files.
 type ProjectConfig struct {
-	Deploy DeployConfig `mapstructure:"deploy"`
+	Project ProjectSection `mapstructure:"project"`
+	Deploy  DeployConfig   `mapstructure:"deploy"`
+}
+
+// ProjectSection declares the layout used by dev/start/down/logs/deploy. Every
+// field is optional: missing values fall back to the defaults of the layout kind.
+type ProjectSection struct {
+	Layout string      `mapstructure:"layout"`
+	Dev    DevConfig   `mapstructure:"dev"`
+	Start  StartConfig `mapstructure:"start"`
+}
+
+type DevConfig struct {
+	Script string `mapstructure:"script"`
+}
+
+type StartConfig struct {
+	Dir        string `mapstructure:"dir"`
+	Entry      string `mapstructure:"entry"`
+	Port       int    `mapstructure:"port"`
+	HealthPath string `mapstructure:"health_path"`
+	PidFile    string `mapstructure:"pid_file"`
+	LogFile    string `mapstructure:"log_file"`
+	EnvFile    string `mapstructure:"env_file"`
 }
 
 type DeployConfig struct {
 	Mode        string       `mapstructure:"mode"`
 	Target      string       `mapstructure:"target"`
 	Level       string       `mapstructure:"level"`
+	Bump        *bool        `mapstructure:"bump"`
 	BuildScript string       `mapstructure:"build_script"`
+	VersionFile string       `mapstructure:"version_file"`
+	WebDist     string       `mapstructure:"web_dist"`
 	Local       LocalConfig  `mapstructure:"local"`
 	Remote      RemoteConfig `mapstructure:"remote"`
 }
@@ -57,6 +94,67 @@ type RemoteConfig struct {
 	HealthTimeout time.Duration `mapstructure:"health_timeout"`
 	BunRegistry   string        `mapstructure:"bun_registry"`
 	RSyncDelete   bool          `mapstructure:"rsync_delete"`
+	// Src is the local path synced to app_dir. Empty keeps the legacy Bun
+	// workspace upload (package.json + bun.lock + apps/server); "." syncs the
+	// whole project, which is what single-package projects use.
+	Src       string   `mapstructure:"src"`
+	Excludes  []string `mapstructure:"excludes"`
+	DBFile    string   `mapstructure:"db_file"`
+	BackupDir string   `mapstructure:"backup_dir"`
+	Migrate   string   `mapstructure:"migrate_script"`
+}
+
+// Layout resolves the project layout with defaults applied.
+func (c ProjectConfig) Layout() project.Layout {
+	kind := strings.TrimSpace(c.Project.Layout)
+	l := project.DefaultLayout()
+	if kind == project.LayoutSingle {
+		l = project.DefaultSingleLayout()
+	}
+	l.Kind = kind
+	if s := c.Project.Dev.Script; s != "" {
+		l.DevScript = s
+	}
+	if s := c.Project.Start.Dir; s != "" {
+		l.StartDir = s
+	}
+	if s := c.Project.Start.Entry; s != "" {
+		l.Entry = s
+	}
+	if p := c.Project.Start.Port; p != 0 {
+		l.Port = p
+	}
+	if s := c.Project.Start.HealthPath; s != "" {
+		l.HealthPath = s
+	}
+	if s := c.Project.Start.PidFile; s != "" {
+		l.PidFile = s
+	}
+	if s := c.Project.Start.LogFile; s != "" {
+		l.LogFile = s
+	}
+	if s := c.Project.Start.EnvFile; s != "" {
+		l.EnvFile = s
+	}
+	return l.Normalize()
+}
+
+// ResolveLayout is the project.LayoutResolver backed by <root>/runbook.yml.
+// It reports ok=false when the file is absent so the caller falls back to the
+// zero-config workspace convention.
+func ResolveLayout(root string) (project.Layout, bool, error) {
+	path := filepath.Join(root, ProjectFileName)
+	if _, err := os.Stat(path); err != nil {
+		if os.IsNotExist(err) {
+			return project.Layout{}, false, nil
+		}
+		return project.Layout{}, false, fmt.Errorf("stat %s: %w", path, err)
+	}
+	cfg, err := LoadProject(root)
+	if err != nil {
+		return project.Layout{}, false, err
+	}
+	return cfg.Layout(), true, nil
 }
 
 // safeValueRe rejects whitespace, quotes, shell metacharacters and control
@@ -103,15 +201,32 @@ func LoadProject(root string) (ProjectConfig, error) {
 	return cfg, nil
 }
 
-// ValidateDeploy applies defaults and checks the deploy section against the
-// mode x target matrix. The returned DeployConfig is safe to execute.
-func (c ProjectConfig) ValidateDeploy(root string) (DeployConfig, error) {
+// ValidateDeploy applies defaults (guided by the project layout) and checks the
+// deploy section against the mode x target matrix. The returned DeployConfig is
+// safe to execute.
+func (c ProjectConfig) ValidateDeploy(root string, layout project.Layout) (DeployConfig, error) {
 	cfg := c.Deploy
 	if cfg.Target == "" {
 		cfg.Target = "all"
 	}
 	if cfg.Level == "" {
 		cfg.Level = "patch"
+	}
+	if cfg.VersionFile == "" {
+		cfg.VersionFile = project.WebPackageJSON
+		if layout.Kind == project.LayoutSingle {
+			cfg.VersionFile = project.PackageJSON
+		}
+	}
+	if cfg.WebDist == "" {
+		cfg.WebDist = "apps/web/dist"
+		if layout.Kind == project.LayoutSingle {
+			cfg.WebDist = "public"
+		}
+	}
+	if cfg.Bump == nil {
+		enabled := true
+		cfg.Bump = &enabled
 	}
 	switch cfg.Mode {
 	case "local", "remote":
@@ -128,14 +243,20 @@ func (c ProjectConfig) ValidateDeploy(root string) (DeployConfig, error) {
 	default:
 		return cfg, fmt.Errorf("deploy.level must be patch, minor, or major (got %q)", cfg.Level)
 	}
+	if err := validateSafe("deploy.version_file", filepath.ToSlash(cfg.VersionFile)); err != nil {
+		return cfg, err
+	}
+	if err := validateSafe("deploy.web_dist", filepath.ToSlash(cfg.WebDist)); err != nil {
+		return cfg, err
+	}
 
 	if cfg.Mode == "local" {
 		l := cfg.Local
 		if l.APIPort == 0 {
-			l.APIPort = 3300
+			l.APIPort = layout.Port
 		}
 		if l.HealthPath == "" {
-			l.HealthPath = "/health"
+			l.HealthPath = layout.HealthPath
 		}
 		if l.HealthTimeout == 0 {
 			l.HealthTimeout = 10 * time.Second
@@ -152,25 +273,29 @@ func (c ProjectConfig) ValidateDeploy(root string) (DeployConfig, error) {
 		if err := validateSafe("deploy.local.health_path", l.HealthPath); err != nil {
 			return cfg, err
 		}
-		if l.EnvFile == "" {
-			return cfg, fmt.Errorf("deploy.local.env_file is required")
+		envFile := l.EnvFile
+		if envFile == "" {
+			envFile = layout.EnvFile
 		}
-		if !filepath.IsAbs(l.EnvFile) {
-			l.EnvFile = filepath.Join(root, l.EnvFile)
+		if envFile != "" {
+			if !filepath.IsAbs(envFile) {
+				envFile = filepath.Join(root, envFile)
+			}
+			if _, err := os.Stat(envFile); err != nil {
+				return cfg, fmt.Errorf("deploy.local.env_file %q: %w", envFile, err)
+			}
 		}
-		if _, err := os.Stat(l.EnvFile); err != nil {
-			return cfg, fmt.Errorf("deploy.local.env_file %q: %w", l.EnvFile, err)
-		}
+		l.EnvFile = envFile
 		cfg.Local = l
 		return cfg, nil
 	}
 
 	r := cfg.Remote
 	if r.APIPort == 0 {
-		r.APIPort = 3300
+		r.APIPort = layout.Port
 	}
 	if r.HealthPath == "" {
-		r.HealthPath = "/health"
+		r.HealthPath = layout.HealthPath
 	}
 	if r.HealthTimeout == 0 {
 		r.HealthTimeout = 30 * time.Second
@@ -178,23 +303,58 @@ func (c ProjectConfig) ValidateDeploy(root string) (DeployConfig, error) {
 	if r.BunRegistry == "" {
 		r.BunRegistry = "https://registry.npmmirror.com"
 	}
+	if r.Src == "" && layout.Kind == project.LayoutSingle {
+		r.Src = "."
+	}
+	if r.Src != "" && len(r.Excludes) == 0 {
+		r.Excludes = append(r.Excludes, DefaultExcludes...)
+	}
+
+	wantWeb := cfg.Target == "web" || cfg.Target == "all"
+	wantAPI := cfg.Target == "api" || cfg.Target == "all"
+	required := []struct{ name, value string }{
+		{"deploy.remote.host", r.Host},
+	}
+	if wantWeb {
+		required = append(required, struct{ name, value string }{"deploy.remote.web_dir", r.WebDir})
+	}
+	if wantAPI {
+		required = append(required,
+			struct{ name, value string }{"deploy.remote.app_dir", r.AppDir},
+			struct{ name, value string }{"deploy.remote.service", r.Service})
+	}
+	for _, q := range required {
+		if q.value == "" {
+			return cfg, fmt.Errorf("%s is required for mode: remote, target: %s", q.name, cfg.Target)
+		}
+		if err := validateSafe(q.name, q.value); err != nil {
+			return cfg, err
+		}
+	}
 	for name, val := range map[string]string{
-		"deploy.remote.host":         r.Host,
-		"deploy.remote.web_dir":      r.WebDir,
-		"deploy.remote.app_dir":      r.AppDir,
-		"deploy.remote.service":      r.Service,
 		"deploy.remote.public_url":   r.PublicURL,
 		"deploy.remote.health_path":  r.HealthPath,
 		"deploy.remote.bun_registry": r.BunRegistry,
 	} {
 		if val == "" {
-			if name == "deploy.remote.host" || name == "deploy.remote.web_dir" ||
-				((cfg.Target == "all" || cfg.Target == "api") && (name == "deploy.remote.app_dir" || name == "deploy.remote.service")) {
-				return cfg, fmt.Errorf("%s is required for mode: remote, target: %s", name, cfg.Target)
-			}
 			continue
 		}
 		if err := validateSafe(name, val); err != nil {
+			return cfg, err
+		}
+	}
+	if r.Src != "" {
+		if err := validateSafe("deploy.remote.src", filepath.ToSlash(r.Src)); err != nil {
+			return cfg, err
+		}
+	}
+	if r.DBFile != "" {
+		if err := validateSafe("deploy.remote.db_file", r.DBFile); err != nil {
+			return cfg, err
+		}
+	}
+	if r.BackupDir != "" {
+		if err := validateSafe("deploy.remote.backup_dir", filepath.ToSlash(r.BackupDir)); err != nil {
 			return cfg, err
 		}
 	}

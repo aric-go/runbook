@@ -1,11 +1,11 @@
 ---
 title: dev
-description: 前台执行 bun run dev，并向整个子进程组转发中断信号
+description: 前台执行 package.json 中的 dev 脚本，并向整个子进程组转发中断信号
 ---
 
 # dev
 
-定位项目根后，在根目录下前台执行 `bun run dev`（由项目自身的 `dev` 脚本拉起前后端），并把中断信号转发给整个子进程组。
+定位项目根后，在根目录下前台执行 `bun run <project.dev.script>`（缺省 `dev`；workspace 项目通常由该脚本拉起前后端，single 项目可自行指定），并把中断信号转发给整个子进程组。
 
 别名：`d`
 
@@ -18,12 +18,12 @@ runbook d
 
 ## 参数
 
-本命令没有专属 flag，只使用全局 `-c/--cwd` 与 `-V/--verbose`。`-V` 会向 stderr 输出子进程 PID 与项目根路径。
+本命令没有专属 flag，只使用全局 `-c/--cwd` 与 `-V/--verbose`。`-V` 会向 stderr 输出子进程 PID、项目根、脚本名与布局类型。
 
 ## 执行流程
 
-1. 从当前目录（或 `-c/--cwd`）向上查找同时含 `package.json`、`apps/web/package.json`、`apps/server/` 的项目根。
-2. 在根目录前台启动 `bun run dev`，子进程通过 `Setpgid` 置于独立进程组（保留控制终端）。
+1. 从当前目录（或 `-c/--cwd`）向上定位项目根：workspace 布局要求 `package.json` + `apps/web/package.json` + `apps/server/`，single 布局由 `runbook.yml` 的 `project.layout` 声明。
+2. 在根目录前台启动 `bun run <project.dev.script>`（缺省 `dev`），子进程通过 `Setpgid` 置于独立进程组（保留控制终端）。
 3. 收到 `SIGINT` / `SIGTERM` 时转发给整个进程组；2s 后仍存活则 `SIGKILL` 兜底。
 4. stdout / stderr 与退出码原样透传；被信号终止时返回 `128 + 信号值`（`SIGINT` → `130`）。
 
@@ -39,7 +39,7 @@ runbook -c apps/web dev   # 从子目录向上定位项目根
 
 ## 注意
 
-- 依赖 `bun` 在 `PATH` 中，且项目根 `package.json` 需有 `dev` 脚本
+- 依赖 `bun` 在 `PATH` 中，且项目根 `package.json` 需有 `project.dev.script` 指定的脚本（缺省 `dev`）
 - Windows 仅保证编译通过，进程组信号转发为 Unix-only
 - 若只需后台启动后端服务，使用 [start](/commands/start)
 

@@ -137,3 +137,39 @@ func TestPackageJSONInvalid(t *testing.T) {
 		})
 	}
 }
+
+func TestEnsureVersionInsertsAfterName(t *testing.T) {
+	in := "{\n  \"name\": \"demo\",\n  \"scripts\": {\n    \"dev\": \"bun --hot app.tsx\"\n  }\n}\n"
+	out, cur, err := EnsureVersion(in, "0.0.0")
+	if err != nil {
+		t.Fatalf("EnsureVersion: %v", err)
+	}
+	want := "{\n  \"name\": \"demo\",\n  \"version\": \"0.0.0\",\n  \"scripts\": {\n    \"dev\": \"bun --hot app.tsx\"\n  }\n}\n"
+	if out != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", out, want)
+	}
+	if cur.String() != "0.0.0" {
+		t.Fatalf("cur = %s", cur)
+	}
+}
+
+func TestEnsureVersionNoopWhenPresent(t *testing.T) {
+	in := `{"name":"demo","version":"1.2.3"}`
+	out, cur, err := EnsureVersion(in, "0.0.0")
+	if err != nil {
+		t.Fatalf("EnsureVersion: %v", err)
+	}
+	if out != in || cur.String() != "1.2.3" {
+		t.Fatalf("content changed: %q (%s)", out, cur)
+	}
+}
+
+func TestEnsureVersionEmptyObject(t *testing.T) {
+	out, cur, err := EnsureVersion("{}", "0.0.0")
+	if err != nil {
+		t.Fatalf("EnsureVersion: %v", err)
+	}
+	if out != `{"version": "0.0.0"}` || cur.String() != "0.0.0" {
+		t.Fatalf("got %q (%s)", out, cur)
+	}
+}

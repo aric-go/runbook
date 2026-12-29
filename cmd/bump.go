@@ -44,7 +44,9 @@ func newBumpCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("read %s: %w", project.PackageJSON, err)
 			}
-			cur, err := ver.Current(string(data))
+			// Documents without a top-level version get one inserted at 0.0.0
+			// first, so bump works on fresh starters too.
+			src, cur, err := ver.EnsureVersion(string(data), "0.0.0")
 			if err != nil {
 				return fmt.Errorf("%s: %w", project.PackageJSON, err)
 			}
@@ -52,7 +54,7 @@ func newBumpCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			updated, err := ver.ReplaceVersion(string(data), next.String())
+			updated, err := ver.ReplaceVersion(src, next.String())
 			if err != nil {
 				return fmt.Errorf("%s: %w", project.PackageJSON, err)
 			}

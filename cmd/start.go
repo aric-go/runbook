@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"runbook/internal/config"
 	"runbook/internal/proc"
 	"runbook/internal/project"
 
@@ -34,7 +34,7 @@ func newStartCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			root, err := project.FindRoot(dir)
+			root, layout, err := project.FindRoot(dir, config.ResolveLayout)
 			if err != nil {
 				return err
 			}
@@ -44,6 +44,12 @@ func newStartCmd() *cobra.Command {
 				}
 				env = "production"
 			}
+			if !cmd.Flags().Changed("port") && layout.Port > 0 {
+				port = layout.Port
+			}
+			if !cmd.Flags().Changed("health-path") && layout.HealthPath != "" {
+				healthPath = layout.HealthPath
+			}
 			if !strings.HasPrefix(healthPath, "/") {
 				healthPath = "/" + healthPath
 			}
@@ -52,21 +58,22 @@ func newStartCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("bun not found in PATH: %w", err)
 			}
-			envFile := ".env"
-			if env == "production" {
-				envFile = ".env.production"
-				if _, err := os.Stat(filepath.Join(root, project.ServerDir, envFile)); err != nil {
-					return fmt.Errorf("missing apps/server/.env.production (copy from .env.production.example)")
+			// Only layout.EnvFile forces a presence check; empty means the
+			// project does not rely on an env file at all.
+			if env == "production" && layout.EnvFile != "" {
+				envPath := layout.EnvAbs(root)
+				if _, err := os.Stat(envPath); err != nil {
+					return fmt.Errorf("missing %s (copy from %s.example)", layout.EnvFile, layout.EnvFile)
 				}
 			}
 
 			pid, err := proc.Start(proc.StartOptions{
-				Dir:       filepath.Join(root, project.ServerDir),
+				Dir:       layout.StartAbs(root),
 				Program:   bun,
-				Args:      []string{project.ServerEntry},
+				Args:      []string{layout.Entry},
 				Env:       append(os.Environ(), "PORT="+strconv.Itoa(port), "NODE_ENV="+env),
-				PidFile:   filepath.Join(root, project.RunDir, project.PIDName),
-				LogFile:   filepath.Join(root, project.RunDir, project.LogName),
+				PidFile:   layout.PidAbs(root),
+				LogFile:   layout.LogAbs(root),
 				HealthURL: fmt.Sprintf("http://localhost:%d%s", port, healthPath),
 				Timeout:   timeout,
 				Interval:  250 * time.Millisecond,
@@ -81,7 +88,8 @@ func newStartCmd() *cobra.Command {
 			}
 			verbose, _ := cmd.Flags().GetBool("verbose")
 			if verbose {
-				fmt.Fprintf(cmd.ErrOrStderr(), "[start] NODE_ENV=%s env=%s\n", env, envFile)
+				fmt.Fprintf(cmd.ErrOrStderr(), "[start] NODE_ENV=%s entry=%s (%s layout)\n",
+					env, layout.StartDir+"/"+layout.Entry, layout.Kind)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "server up, pid %d -> http://localhost:%d%s\n", pid, port, healthPath)
 			return nil

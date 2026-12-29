@@ -34,7 +34,7 @@ func newDeployCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			root, err := project.FindRoot(dir)
+			root, layout, err := project.FindRoot(dir, config.ResolveLayout)
 			if err != nil {
 				return err
 			}
@@ -48,7 +48,7 @@ func newDeployCmd() *cobra.Command {
 			if len(args) >= 2 {
 				loaded.Deploy.Level = args[1]
 			}
-			cfg, err := loaded.ValidateDeploy(root)
+			cfg, err := loaded.ValidateDeploy(root, layout)
 			if err != nil {
 				return err
 			}
@@ -68,6 +68,7 @@ func newDeployCmd() *cobra.Command {
 			r := &deployRunner{
 				cmd:      cmd,
 				cfg:      cfg,
+				layout:   layout,
 				root:     root,
 				dryRun:   dryRun,
 				verbose:  verbose,
@@ -85,6 +86,7 @@ func newDeployCmd() *cobra.Command {
 type deployRunner struct {
 	cmd      *cobra.Command
 	cfg      config.DeployConfig
+	layout   project.Layout
 	root     string
 	dryRun   bool
 	verbose  bool
@@ -208,8 +210,14 @@ func (r *deployRunner) execute() error {
 	if r.dryRun {
 		fmt.Fprintln(r.out, viper.GetString("commands.deploy.dry_run_notice"))
 	}
-	if r.cfg.Target == "web" || r.cfg.Target == "all" {
-		if err := r.bumpAndBuild(); err != nil {
+	if r.cfg.Bump == nil || *r.cfg.Bump {
+		if err := r.bumpVersion(); err != nil {
+			return err
+		}
+	}
+	if script := strings.TrimSpace(r.cfg.BuildScript); script != "" {
+		r.step("run build script")
+		if err := r.runScript(script); err != nil {
 			return err
 		}
 	}
@@ -257,65 +265,56 @@ func (r *deployRunner) runScript(script string) error {
 	return nil
 }
 
-func (r *deployRunner) bumpAndBuild() error {
-	r.step("bump version (%s)", r.cfg.Level)
-	if err := r.bumpVersion(); err != nil {
-		return err
-	}
-	script := strings.TrimSpace(r.cfg.BuildScript)
-	if script == "" {
-		r.step("skip build (deploy.build_script is empty)")
-		return nil
-	}
-	r.step("build production web assets")
-	return r.runScript(script)
-}
-
 func (r *deployRunner) bumpVersion() error {
-	file := filepath.Join(r.root, project.WebPackageJSON)
-	info, err := os.Stat(file)
-	if err != nil {
-		return fmt.Errorf("stat %s: %w", project.WebPackageJSON, err)
+	file := r.cfg.VersionFile
+	r.step("bump version in %s (%s)", file, r.cfg.Level)
+	abs := file
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Join(r.root, file)
 	}
-	data, err := os.ReadFile(file)
+	info, err := os.Stat(abs)
 	if err != nil {
-		return fmt.Errorf("read %s: %w", project.WebPackageJSON, err)
+		return fmt.Errorf("stat %s: %w", file, err)
 	}
-	cur, err := ver.Current(string(data))
+	data, err := os.ReadFile(abs)
 	if err != nil {
-		return fmt.Errorf("%s: %w", project.WebPackageJSON, err)
+		return fmt.Errorf("read %s: %w", file, err)
+	}
+	src, cur, err := ver.EnsureVersion(string(data), "0.0.0")
+	if err != nil {
+		return fmt.Errorf("%s: %w", file, err)
 	}
 	next, err := ver.Next(cur, r.cfg.Level, "")
 	if err != nil {
 		return err
 	}
 	if r.dryRun {
-		fmt.Fprintf(r.out, "  %s: %s -> %s\n", project.WebPackageJSON, cur, next)
+		fmt.Fprintf(r.out, "  %s: %s -> %s\n", file, cur, next)
 		return nil
 	}
-	updated, err := ver.ReplaceVersion(string(data), next.String())
+	updated, err := ver.ReplaceVersion(src, next.String())
 	if err != nil {
-		return fmt.Errorf("%s: %w", project.WebPackageJSON, err)
+		return fmt.Errorf("%s: %w", file, err)
 	}
-	if err := os.WriteFile(file, []byte(updated), info.Mode().Perm()); err != nil {
-		return fmt.Errorf("write %s: %w", project.WebPackageJSON, err)
+	if err := os.WriteFile(abs, []byte(updated), info.Mode().Perm()); err != nil {
+		return fmt.Errorf("write %s: %w", file, err)
 	}
-	r.ok("%s -> %s", project.WebPackageJSON, next)
+	r.ok("%s -> %s", file, next)
 
 	if code, err := r.git("rev-parse", "--git-dir"); err != nil || code != 0 {
 		r.warn("not a git repository, skip release commit")
 		return nil
 	}
-	code, err := r.git("diff", "--quiet", "--", project.WebPackageJSON)
+	code, err := r.git("diff", "--quiet", "--", file)
 	if err != nil {
 		return err
 	}
 	if code == 0 {
-		r.warn("%s unchanged, skip release commit", project.WebPackageJSON)
+		r.warn("%s unchanged, skip release commit", file)
 		return nil
 	}
 	msg := "chore(release): v" + next.String()
-	code, err = r.git("commit", "-q", "-m", msg, "--", project.WebPackageJSON)
+	code, err = r.git("commit", "-q", "-m", msg, "--", file)
 	if err != nil {
 		return err
 	}
@@ -329,8 +328,8 @@ func (r *deployRunner) bumpVersion() error {
 
 func (r *deployRunner) deployLocal() error {
 	l := r.cfg.Local
-	pidFile := filepath.Join(r.root, project.RunDir, project.PIDName)
-	logFile := filepath.Join(r.root, project.RunDir, project.LogName)
+	pidFile := r.layout.PidAbs(r.root)
+	logFile := r.layout.LogAbs(r.root)
 	healthURL := fmt.Sprintf("http://localhost:%d%s", l.APIPort, l.HealthPath)
 
 	if r.dryRun {
@@ -344,9 +343,9 @@ func (r *deployRunner) deployLocal() error {
 		return err
 	}
 	pid, err := proc.Start(proc.StartOptions{
-		Dir:       filepath.Join(r.root, project.ServerDir),
+		Dir:       r.layout.StartAbs(r.root),
 		Program:   r.programs["bun"],
-		Args:      []string{project.ServerEntry},
+		Args:      []string{r.layout.Entry},
 		Env:       append(os.Environ(), "PORT="+strconv.Itoa(l.APIPort), "NODE_ENV=production"),
 		PidFile:   pidFile,
 		LogFile:   logFile,
@@ -368,67 +367,186 @@ func (r *deployRunner) deployLocal() error {
 func (r *deployRunner) deployRemote() error {
 	rm := r.cfg.Remote
 	if r.cfg.Target == "web" || r.cfg.Target == "all" {
-		r.step("upload static assets -> %s:%s", rm.Host, rm.WebDir)
-		if err := r.ssh(rm.Host, "mkdir -p -- "+rm.WebDir, false); err != nil {
+		if err := r.syncWeb(rm); err != nil {
 			return err
 		}
-		args := []string{"-az"}
-		if rm.RSyncDelete {
-			args = append(args, "--delete")
-		}
-		args = append(args, "--no-owner", "--no-group", "apps/web/dist/", rm.Host+":"+rm.WebDir+"/")
-		if err := r.run("rsync", args...); err != nil {
-			return err
-		}
-		r.ok("web assets uploaded")
 	}
-
 	if r.cfg.Target == "api" || r.cfg.Target == "all" {
-		r.step("upload backend -> %s:%s", rm.Host, rm.AppDir)
-		if err := r.ssh(rm.Host, "mkdir -p -- "+rm.AppDir+"/apps/server", false); err != nil {
-			return err
-		}
-		if err := r.run("rsync", "-az", "package.json", "bun.lock", rm.Host+":"+rm.AppDir+"/"); err != nil {
-			return err
-		}
-		args := []string{"-az"}
-		if rm.RSyncDelete {
-			args = append(args, "--delete")
-		}
-		args = append(args,
-			"--exclude", "node_modules", "--exclude", "data", "--exclude", ".run",
-			"--exclude", "dist", "--exclude", ".env", "--exclude", ".env.production",
-			"apps/server/", rm.Host+":"+rm.AppDir+"/apps/server/")
-		if err := r.run("rsync", args...); err != nil {
-			return err
-		}
-		r.ok("backend code synced (remote .env.production and data/ preserved)")
-
-		r.step("install remote dependencies")
-		install := "{ command -v bun >/dev/null || export PATH=\"/usr/local/bin:$PATH\"; } && " +
-			"cd " + rm.AppDir + " && bun install --production --filter @starter/server --registry=" + rm.BunRegistry
-		if err := r.ssh(rm.Host, install, false); err != nil {
-			return err
-		}
-		r.ok("remote dependencies ready")
-
-		r.step("restart service %s", rm.Service)
-		if err := r.ssh(rm.Host, "systemctl restart "+rm.Service, false); err != nil {
-			return err
-		}
-		if !r.dryRun {
-			if err := r.waitRemoteHealth(); err != nil {
-				_ = r.ssh(rm.Host, "journalctl -u "+rm.Service+" -n 30 --no-pager", true)
+		if rm.Src != "" {
+			if err := r.syncProject(rm); err != nil {
 				return err
 			}
-			r.ok("remote backend healthy")
+		} else if err := r.syncWorkspaceServer(rm); err != nil {
+			return err
 		}
 	}
 
 	if rm.PublicURL != "" && r.cfg.Target != "api" {
-		r.step("verify public endpoint %s/health", rm.PublicURL)
-		r.runAllowFail("curl", "-fsS", "-m", "6", rm.PublicURL+"/health")
+		r.step("verify public endpoint %s%s", rm.PublicURL, rm.HealthPath)
+		r.runAllowFail("curl", "-fsS", "-m", "6", rm.PublicURL+rm.HealthPath)
 	}
+	return nil
+}
+
+// syncWeb uploads the built static assets to web_dir (workspace layout only).
+func (r *deployRunner) syncWeb(rm config.RemoteConfig) error {
+	dist := r.cfg.WebDist
+	r.step("upload static assets -> %s:%s", rm.Host, rm.WebDir)
+	if err := r.ssh(rm.Host, "mkdir -p -- "+rm.WebDir, false); err != nil {
+		return err
+	}
+	args := []string{"-az"}
+	if rm.RSyncDelete {
+		args = append(args, "--delete")
+	}
+	args = append(args, "--no-owner", "--no-group", strings.TrimSuffix(dist, "/")+"/", rm.Host+":"+rm.WebDir+"/")
+	if err := r.run("rsync", args...); err != nil {
+		return err
+	}
+	r.ok("web assets uploaded")
+	return nil
+}
+
+// syncProject syncs a whole single-package project to app_dir, then installs,
+// backs up the SQLite database, runs migrations and restarts the service.
+func (r *deployRunner) syncProject(rm config.RemoteConfig) error {
+	r.step("upload project -> %s:%s", rm.Host, rm.AppDir)
+	if err := r.ssh(rm.Host, "mkdir -p -- "+rm.AppDir, false); err != nil {
+		return err
+	}
+	args := []string{"-az"}
+	if rm.RSyncDelete {
+		args = append(args, "--delete")
+	}
+	args = append(args, "--no-owner", "--no-group")
+	for _, e := range rm.Excludes {
+		args = append(args, "--exclude", e)
+	}
+	args = append(args, strings.TrimSuffix(rm.Src, "/")+"/", rm.Host+":"+rm.AppDir+"/")
+	if err := r.run("rsync", args...); err != nil {
+		return err
+	}
+	r.ok("project synced (remote secrets, .run and *.sqlite3 preserved)")
+
+	r.step("install remote dependencies")
+	install := "{ command -v bun >/dev/null || export PATH=\"/usr/local/bin:$PATH\"; } && " +
+		"cd " + rm.AppDir + " && bun install --frozen-lockfile --registry=" + rm.BunRegistry
+	if err := r.ssh(rm.Host, install, false); err != nil {
+		return err
+	}
+	r.ok("remote dependencies ready")
+
+	if rm.DBFile != "" {
+		if err := r.backupRemoteDB(rm); err != nil {
+			return err
+		}
+	}
+	if script := strings.TrimSpace(rm.Migrate); script != "" {
+		r.step("run remote migrations")
+		cmd := "cd " + rm.AppDir + " && "
+		if rm.DBFile != "" {
+			cmd += "DATABASE_FILE=" + rm.DBFile + " "
+		}
+		cmd += script
+		if err := r.ssh(rm.Host, cmd, false); err != nil {
+			return err
+		}
+		r.ok("migrations applied")
+	}
+
+	r.step("restart service %s", rm.Service)
+	if err := r.ssh(rm.Host, "systemctl restart "+rm.Service, false); err != nil {
+		return err
+	}
+	if !r.dryRun {
+		if err := r.waitRemoteHealth(); err != nil {
+			_ = r.ssh(rm.Host, "journalctl -u "+rm.Service+" -n 50 --no-pager", true)
+			return err
+		}
+		r.ok("remote backend healthy")
+	}
+	return nil
+}
+
+// syncWorkspaceServer keeps the historical Bun workspace upload (root package
+// files + apps/server) for projects that did not set deploy.remote.src.
+func (r *deployRunner) syncWorkspaceServer(rm config.RemoteConfig) error {
+	r.step("upload backend -> %s:%s", rm.Host, rm.AppDir)
+	if err := r.ssh(rm.Host, "mkdir -p -- "+rm.AppDir+"/"+project.ServerDir, false); err != nil {
+		return err
+	}
+	if err := r.run("rsync", "-az", "package.json", "bun.lock", rm.Host+":"+rm.AppDir+"/"); err != nil {
+		return err
+	}
+	args := []string{"-az"}
+	if rm.RSyncDelete {
+		args = append(args, "--delete")
+	}
+	args = append(args,
+		"--exclude", "node_modules", "--exclude", "data", "--exclude", ".run",
+		"--exclude", "dist", "--exclude", ".env", "--exclude", ".env.production",
+		project.ServerDir+"/", rm.Host+":"+rm.AppDir+"/"+project.ServerDir+"/")
+	if err := r.run("rsync", args...); err != nil {
+		return err
+	}
+	r.ok("backend code synced (remote .env.production and data/ preserved)")
+
+	r.step("install remote dependencies")
+	install := "{ command -v bun >/dev/null || export PATH=\"/usr/local/bin:$PATH\"; } && " +
+		"cd " + rm.AppDir + " && bun install --production --filter @starter/server --registry=" + rm.BunRegistry
+	if err := r.ssh(rm.Host, install, false); err != nil {
+		return err
+	}
+	r.ok("remote dependencies ready")
+
+	if rm.DBFile != "" {
+		if err := r.backupRemoteDB(rm); err != nil {
+			return err
+		}
+	}
+	if script := strings.TrimSpace(rm.Migrate); script != "" {
+		r.step("run remote migrations")
+		cmd := "cd " + rm.AppDir + " && "
+		if rm.DBFile != "" {
+			cmd += "DATABASE_FILE=" + rm.DBFile + " "
+		}
+		cmd += script
+		if err := r.ssh(rm.Host, cmd, false); err != nil {
+			return err
+		}
+		r.ok("migrations applied")
+	}
+
+	r.step("restart service %s", rm.Service)
+	if err := r.ssh(rm.Host, "systemctl restart "+rm.Service, false); err != nil {
+		return err
+	}
+	if !r.dryRun {
+		if err := r.waitRemoteHealth(); err != nil {
+			_ = r.ssh(rm.Host, "journalctl -u "+rm.Service+" -n 30 --no-pager", true)
+			return err
+		}
+		r.ok("remote backend healthy")
+	}
+	return nil
+}
+
+// backupRemoteDB snapshots the server-side SQLite file before migrations run.
+// sqlite3's .backup is WAL-safe, unlike a plain cp of the database file.
+func (r *deployRunner) backupRemoteDB(rm config.RemoteConfig) error {
+	backupDir := rm.BackupDir
+	if backupDir == "" {
+		backupDir = "backups"
+	}
+	stamp := time.Now().UTC().Format("20060102-150405")
+	dest := rm.AppDir + "/" + strings.TrimSuffix(backupDir, "/") + "/app-" + stamp + ".sqlite3"
+	r.step("backup remote database -> %s", dest)
+	script := "mkdir -p -- " + rm.AppDir + "/" + strings.TrimSuffix(backupDir, "/") +
+		" && sqlite3 " + rm.DBFile + ` ".backup ` + dest + `"`
+	if err := r.ssh(rm.Host, script, false); err != nil {
+		return err
+	}
+	r.ok("database backed up")
 	return nil
 }
 

@@ -2,7 +2,7 @@
 
 > Reusable Go CLI for project tasks, releases, and daemon lifecycle.
 
-单二进制的 Go CLI，用固定约定收敛跨项目重复的任务命令。`bump` / `dev` / `start` / `down` / `logs` 保持零配置可用；`init` / `deploy` 按需读取项目根 `runbook.yml`（随项目进 git，不读部署环境变量）。
+单二进制的 Go CLI，用约定收敛跨项目重复的任务命令。`bump` / `dev` / `start` / `down` / `logs` 在没有配置时按 Bun workspace 约定零配置可用；项目根出现 `runbook.yml` 后，按其中的 `project:` / `deploy:` 段工作（随项目进 git，不读部署环境变量）。
 
 ## 安装
 
@@ -13,9 +13,37 @@ just macos-build
 ./dist/runbook --help
 ```
 
+## 项目布局
+
+`dev` / `start` / `down` / `logs` / `deploy` 都从当前目录（或 `-c/--cwd`）向上定位项目根，再按布局决定入口与运行文件。两种布局：
+
+| 布局 | 判定方式 | 默认入口 |
+| --- | --- | --- |
+| `workspace`（缺省） | 目录同时含 `package.json`、`apps/web/package.json`、`apps/server/` | `apps/server` + `src/index.ts`，PID/日志在 `.run/` |
+| `single` | `runbook.yml` 声明 `project.layout: single`，目录含 `package.json` | 由 `project.start` 决定，例如 `app/server.tsx` |
+
+单包项目在 `runbook.yml` 里声明布局与入口：
+
+```yaml
+project:
+  layout: single
+  dev:
+    script: dev                  # runbook dev 执行 bun run <script>
+  start:
+    dir: .                       # 服务进程工作目录
+    entry: app/server.tsx        # 入口，相对 dir
+    port: 3210
+    health_path: /api/health
+    pid_file: .run/server.pid
+    log_file: .run/server.log
+    env_file: .env.production    # 留空表示 --prod 不校验
+```
+
+未声明的字段回落到该布局的默认值；`-p/--port`、`-H/--health-path` 等 flag 仍可临时覆盖。
+
 ## `dev`（别名 `d`）
 
-从当前目录（或 `-c/--cwd`）向上定位 Bun workspace 项目根（需含 `package.json`、`apps/web/package.json`、`apps/server/`），在根目录下前台执行 `bun run dev`（即根 `package.json` 的 `dev` 脚本）：
+定位项目根后，在根目录前台执行 `bun run <project.dev.script>`（缺省 `dev`，即根 `package.json` 的 `dev` 脚本）：
 
 - 子进程置于独立进程组（`Setpgid`），`SIGINT` / `SIGTERM` 转发给整个进程组，2s 后仍存活则 `SIGKILL` 兜底；Ctrl-C 时前后端一起退出。
 - stdout / stderr 与退出码原样透传；被信号终止时返回 `128 + 信号值`（如 `SIGINT` → `130`）。
@@ -26,7 +54,7 @@ runbook d                # 别名
 runbook -c apps/web dev  # 从子目录定位项目根
 ```
 
-无需额外 flag，仅使用全局 `-c/--cwd` 与 `-V/--verbose`（`-V` 输出子进程 PID 与项目根到 stderr）。
+无需额外 flag，仅使用全局 `-c/--cwd` 与 `-V/--verbose`（`-V` 输出子进程 PID、项目根与脚本名到 stderr）。
 
 ## `bump`（别名 `bv`）
 
@@ -34,7 +62,8 @@ runbook -c apps/web dev  # 从子目录定位项目根
 
 - 不向上查找项目根，不假定任何 workspace 布局；
 - 不调用 `npm` / `node` / `bun`，无外部运行时依赖；
-- 仅替换顶层 `version` 的值字面量，**key 顺序、缩进、换行与其余字节原样保留**，嵌套 `version` 字段不受影响；
+- 没有 `version` 字段时，先在 `name` 之后补 `"version": "0.0.0"` 再递增，新脚手架也能直接用；
+- 已有 `version` 时仅替换该值的字面量，**key 顺序、缩进、换行与其余字节原样保留**，嵌套 `version` 字段不受影响；
 - stdout 只输出新版本号，不打 git tag、不自动 commit。
 
 ```sh
@@ -72,30 +101,31 @@ runbook -c apps/web bump -l patch -p beta -V   # -V 输出诊断到 stderr
 
 ## `start`（别名 `up`）
 
-从当前目录向上定位 Bun workspace 项目根（含 `package.json`、`apps/web/package.json`、`apps/server/`），在 `apps/server` 下后台启动 `bun src/index.ts`：
+定位项目根后，在 `project.start.dir` 下后台启动 `bun <project.start.entry>`（单包项目 `dir: .` + `entry: app/server.tsx`）：
 
-- PID 经临时文件原子写入 `.run/server.pid`，stdout/stderr 追加到 `.run/server.log`；进程以 `Setsid` 脱离终端。
+- PID 经临时文件原子写入 `project.start.pid_file`（默认 `.run/server.pid`），stdout/stderr 追加到 `project.start.log_file`（默认 `.run/server.log`）；进程以 `Setsid` 脱离终端。
 - 幂等：若 PID 存活则直接提示已运行；若为陈旧 PID 则清理后启动。
-- 轮询 `http://localhost:<port>/health`（默认 10s，间隔 250ms）；失败时杀掉子进程、清除 PID 并打印日志尾部 20 行。
+- 轮询 `http://localhost:<port><health_path>`（端口与路径取 `project.start`，flag 可覆盖；默认 10s，间隔 250ms）；失败时杀掉子进程、清除 PID 并打印日志尾部 20 行。
+- `--prod` 仅在 `project.start.env_file` 非空时校验该文件存在。
 
 ```sh
-runbook start              # 本地，NODE_ENV=development，端口 3300
-runbook up -P              # 生产，需存在 apps/server/.env.production
+runbook start              # 本地，NODE_ENV=development
+runbook up -P              # 生产，NODE_ENV=production
 runbook start -p 3399      # 覆盖端口
 runbook start -H /ready -t 3s
 ```
 
 | Flag | 说明 |
 | --- | --- |
-| `-P, --prod` | 设 `NODE_ENV=production`（要求 `apps/server/.env.production`） |
-| `-p, --port <int>` | 后端端口，默认 `3300` |
+| `-P, --prod` | 设 `NODE_ENV=production`（配置了 `env_file` 时校验其存在） |
+| `-p, --port <int>` | 后端端口，默认取 `project.start.port`（workspace 布局为 `3300`） |
 | `-e, --env <name>` | `NODE_ENV` 值，默认 `development`；与 `--prod` 冲突时报错 |
-| `-H, --health-path <path>` | 健康检查路径，默认 `/health` |
+| `-H, --health-path <path>` | 健康检查路径，默认取 `project.start.health_path`（缺省 `/health`） |
 | `-t, --timeout <dur>` | 健康检查超时，默认 `10s` |
 
 ## `down`（别名 `dw`）
 
-读 `.run/server.pid` 停止由 `start` 启动的后台服务：
+读 `project.start.pid_file`（默认 `.run/server.pid`）停止由 `start` 启动的后台服务：
 
 - 向服务进程组发送 `SIGTERM`，等待 `--grace`（默认 `500ms`），仍存活则 `SIGKILL` 兜底；最后删除 PID 文件。
 - PID 文件不存在时输出 `no running server` 并正常返回；陈旧 PID 自动清理。
@@ -111,7 +141,7 @@ runbook dw -g 2s         # 别名 + 延长宽限期
 
 ## `logs`（别名 `l`）
 
-纯 Go 跟踪 `.run/server.log`（不依赖 `tail`）：
+纯 Go 跟踪 `project.start.log_file`（默认 `.run/server.log`，不依赖 `tail`）：
 
 - 先输出最近 `-n/--lines` 行（默认 `100`），再持续轮询新增内容，正确处理不完整的尾行与日志截断/轮转。
 - `SIGINT` / `SIGTERM`（Ctrl-C）干净退出；日志文件不存在时明确报错并提示先启动服务。
@@ -128,14 +158,14 @@ runbook logs -n 0       # 只跟踪新增内容
 
 ## `init`（别名 `i`）
 
-从内嵌模板 `internal/config/assets/runbook.yml.tpl` 在项目根生成 `runbook.yml`：
+从内嵌模板 `internal/config/assets/runbook.yml.tpl` 在项目根生成 `runbook.yml`；尚未识别出项目根时写入当前目录（方便单包项目第一次落地）：
 
 ```sh
 runbook init          # 生成 runbook.yml；已存在时报错
 runbook i -f          # 覆盖已存在的文件
 ```
 
-生成文件按子命令分段，当前包含 `deploy:` 段（`mode` / `target` / `level` / `build_script` / `local`，远端示例以注释给出），不含 `version` 字段；文件随项目进 git，只放非敏感配置，凭据留在被 gitignore 的 `.env.production`。
+生成文件按子命令分段：`project:`（`layout` / `dev` / `start`）与 `deploy:`（`mode` / `target` / `level` / `bump` / `build_script` / `version_file` / `web_dist` / `local`，远端示例以注释给出），不含 `version` 字段；文件随项目进 git，只放非敏感配置，凭据留在被 gitignore 的 `.env.production`。
 
 | Flag | 说明 |
 | --- | --- |
@@ -143,10 +173,15 @@ runbook i -f          # 覆盖已存在的文件
 
 ## `deploy`（别名 `dp`）
 
-读取项目根 `runbook.yml` 的 `deploy:` 段，校验后按目标执行「版本号递增 → 生产构建 → 服务启停 / 远端发布」：
+读取项目根 `runbook.yml` 的 `deploy:` 段，校验后执行「版本号递增 → 可选构建 → 服务启停 / 远端发布」：
 
-- `mode: local`：调用 `internal/version` 递增 `apps/web/package.json` 并提交 `chore(release): vX.Y.Z`，在项目根执行用户配置的 `deploy.build_script`（模板默认 `bun run build:prod`，留空则跳过构建），再复用 `internal/proc` 以 `NODE_ENV=production` 重启后端并轮询健康检查。
-- `mode: remote`：额外通过 `ssh` / `rsync` 同步静态产物与后端代码、安装依赖、`systemctl restart` 并验收远端 `/health`；`rsync --delete` 默认关闭，由 `deploy.remote.rsync_delete` 显式开启。
+- 版本递增：按 `deploy.version_file`（workspace 缺省 `apps/web/package.json`，single 缺省 `package.json`）递增并提交 `chore(release): vX.Y.Z`；`deploy.bump: false` 可跳过。
+- `deploy.build_script` 非空时在项目根执行（模板默认 `bun run build:prod`，single 项目通常留空）。
+- `mode: local`：复用 `internal/proc` 以 `NODE_ENV=production` 重启后端并轮询健康检查。
+- `mode: remote`：
+  - `target: web`：`rsync` 上传 `deploy.web_dist` 到 `deploy.remote.web_dir`。
+  - `target: api`：`deploy.remote.src` 非空时整仓 rsync 到 `app_dir`（single 布局缺省 `.`，用内置排除清单跳过 `.git` / `node_modules` / `.run` / `public` / `.env*` / `*.sqlite3*`），否则保持「`package.json` + `bun.lock` + `apps/server`」的 workspace 上传；随后远端 `bun install`、按 `db_file` 用 `sqlite3 .backup` 备份库、执行 `migrate_script`、`systemctl restart`、验收健康检查。
+  - `rsync --delete` 默认关闭，由 `deploy.remote.rsync_delete` 显式开启；`deploy.remote.excludes` 可覆盖内置排除清单。
 - `-n/--dry-run` 只做配置与依赖预检并打印计划，不产生副作用；旧 `DEPLOY_*` / `BUN_REGISTRY` / `API_PORT` 环境变量会被提示并忽略。
 
 ```sh

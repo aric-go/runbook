@@ -10,7 +10,7 @@ description: runbook —— 单二进制的跨项目任务 CLI
 
 ## 特性
 
-- **零配置起步、按需配置**：前 5 个命令只依赖固定目录约定；`init` 生成随项目进 git 的 `runbook.yml`，按子命令分段、不读部署环境变量
+- **零配置起步、按需配置**：无配置时前 5 个命令按 Bun workspace 约定工作；`runbook.yml` 的 `project:` 段可声明单包布局（`layout: single`）并指定 dev 脚本、服务入口、端口与 PID/日志位置
 - **纯 Go 版本号递增**：不依赖 `npm` / `node` / `bun`，支持 `--preid` 预发布规则，原位替换顶层 `version` 且严格保留 key 顺序与格式
 - **完整的服务生命周期**：`start` 后台脱离启动并轮询健康检查，`down` 优雅停止并 `SIGKILL` 兜底，`logs` 纯 Go 跟踪日志
 - **进程组信号转发**：`dev` 将 `SIGINT` / `SIGTERM` 转发到整个子进程组，Ctrl-C 时前后端一起退出
@@ -43,10 +43,10 @@ just windows-build     # dist/runbook-windows-amd64.exe
 | 约定 | 说明 |
 |------|------|
 | 版本号来源 | `bump` 所在目录（或 `-c/--cwd`）的 `package.json` 顶层 `version` |
-| 项目根（服务命令） | 从当前目录向上查找同时含 `package.json`、`apps/web/package.json`、`apps/server/` 的目录 |
-| 后端启动 | 在项目根的 `apps/server` 下执行 `bun src/index.ts` |
-| 端口与健康检查 | 默认 `3300`，`GET http://localhost:<port>/health` |
-| 运行时文件 | `.run/server.pid`、`.run/server.log` |
+| 项目根（服务命令） | 从当前目录向上查找：同时含 `package.json`、`apps/web/package.json`、`apps/server/` 的目录（workspace 布局），或含 `package.json` 且 `runbook.yml` 声明 `project.layout: single` 的目录 |
+| 后端启动 | 默认在 `apps/server` 下执行 `bun src/index.ts`；single 布局取 `project.start.dir` / `project.start.entry` |
+| 端口与健康检查 | 默认 `3300` 与 `/health`，可由 `project.start.port` / `project.start.health_path` 覆盖 |
+| 运行时文件 | `project.start.pid_file` / `project.start.log_file`，默认 `.run/server.pid`、`.run/server.log` |
 
 少量运行期差异通过 flag 覆盖，例如 `-c/--cwd`、`-p/--port`、`-P/--prod`。
 
@@ -54,10 +54,10 @@ just windows-build     # dist/runbook-windows-amd64.exe
 
 | 命令 | 别名 | 作用 |
 |------|------|------|
-| [dev](/commands/dev) | `d` | 前台执行 `bun run dev`，转发信号到整个进程组 |
+| [dev](/commands/dev) | `d` | 前台执行 `bun run <project.dev.script>`（默认 `dev`），转发信号到整个进程组 |
 | [start](/commands/start) | `up` | 后台启动后端服务并轮询 `/health` |
 | [down](/commands/down) | `dw` | 优雅停止后台服务，必要时 `SIGKILL` 兜底 |
-| [logs](/commands/logs) | `l` | 纯 Go 跟踪 `.run/server.log` |
+| [logs](/commands/logs) | `l` | 纯 Go 跟踪 `project.start.log_file`（默认 `.run/server.log`） |
 | [bump](/commands/bump) | `bv` | 纯 Go 递增当前目录 `package.json` 顶层 `version` |
 | [init](/commands/init) | `i` | 在项目根生成 `runbook.yml` |
 | [deploy](/commands/deploy) | `dp` | 按 `runbook.yml` 执行版本递增、构建与本机/远端发布 |
@@ -70,7 +70,7 @@ just windows-build     # dist/runbook-windows-amd64.exe
 ├── cmd/                  # Cobra 命令定义
 ├── internal/
 │   ├── config/           # go:embed 读取 strings.yml 文案、runbook.yml.tpl 模板与项目配置加载
-│   ├── project/          # 项目根定位与固定路径常量
+│   ├── project/          # 布局解析（workspace / single）与项目根定位
 │   ├── proc/             # PID、信号、健康轮询与日志跟踪
 │   └── version/          # 顶层 version 字节定位与 semver 递增
 ├── __sites__/            # 本站 Rspress 文档源

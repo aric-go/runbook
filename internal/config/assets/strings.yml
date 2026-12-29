@@ -22,7 +22,9 @@ commands:
     short: "Bump the top-level version in package.json"
     long: |
       Increment the top-level version in ./package.json using pure Go (no npm/node required).
-      Key order and formatting are preserved; nested version fields are ignored.
+      When the file has no version yet, "version": "0.0.0" is inserted after "name" first,
+      so bump works on fresh starters; otherwise every other byte is preserved.
+      Nested version fields are ignored.
       The release level may be given as an argument or via --level (patch, minor, major).
       Use --preid to create or advance a prerelease version such as 0.0.1-beta.0.
     level: "Release level: patch, minor, or major (default: patch)"
@@ -30,8 +32,11 @@ commands:
   start:
     short: "Start the backend server in the background"
     long: |
-      Start apps/server (bun src/index.ts) in the background using .run/server.pid and .run/server.log.
-      Polls /health until ready; on failure prints the last log lines and removes the PID.
+      Locate the project root and start the server entry described by runbook.yml project.start
+      (dir, entry, port, health path, pid_file, log_file). Workspace projects default to
+      apps/server + src/index.ts + .run/server.pid + .run/server.log; single-package projects
+      set project.layout: single. Polls the health path until ready; on failure prints the last
+      log lines and removes the PID.
     prod_usage: "Use production environment (NODE_ENV=production)"
     port: "Backend port"
     env: "NODE_ENV value"
@@ -40,26 +45,30 @@ commands:
   down:
     short: "Stop the background server"
     long: |
-      Read .run/server.pid, send SIGTERM to the server process group,
-      fall back to SIGKILL after --grace, and remove the PID file.
-      Missing or stale PID files are handled cleanly.
+      Read the PID file from runbook.yml project.start.pid_file (.run/server.pid by default),
+      send SIGTERM to the server process group, fall back to SIGKILL after --grace,
+      and remove the PID file. Missing or stale PID files are handled cleanly.
     grace: "Grace period after SIGTERM before SIGKILL, e.g. 500ms"
   logs:
     short: "Follow the background server log"
     long: |
-      Print the last --lines lines of .run/server.log and keep following it using pure Go.
+      Print the last --lines lines of runbook.yml project.start.log_file
+      (.run/server.log by default) and keep following it using pure Go.
       Ctrl-C (SIGINT) or SIGTERM exits cleanly.
     lines: "Number of initial lines to print"
   dev:
     short: "Run bun run dev in the foreground"
     long: |
-      Locate the project root and run the root package.json "dev" script (bun run dev) in the foreground.
+      Locate the project root and run the package.json script named by runbook.yml project.dev.script
+      ("dev" by default) in the foreground, i.e. bun run <script>.
       SIGINT / SIGTERM are forwarded to the whole child process group, with SIGKILL as a fallback.
       The child's stdout, stderr and exit code are passed through unchanged.
   init:
     short: "Generate runbook.yml in the project root"
     long: |
-      Write the embedded runbook.yml template to the project root.
+      Write the embedded runbook.yml template to the project root (falling back to the
+      working directory when no project root is detected yet). The template documents the
+      project section (layout, dev script, start entry) and the deploy section.
       Refuses to overwrite an existing file unless --force is given.
       The generated file is tracked in git and holds non-sensitive settings only.
     force: "Overwrite an existing runbook.yml"
@@ -68,9 +77,11 @@ commands:
   deploy:
     short: "Build and deploy from runbook.yml"
     long: |
-      Load project-level runbook.yml, validate its deploy section, then bump the web
-      version, run the configured build script and start/restart the service.
-      Mode local verifies on this machine; mode remote publishes via ssh/rsync/systemd.
+      Load project-level runbook.yml, validate its deploy section, then bump the configured
+      version file, run the optional build script and start/restart the service.
+      Mode local verifies on this machine. Mode remote syncs the project (deploy.remote.src,
+      "." for single-package projects) with rsync, installs dependencies, backs up the SQLite
+      database, runs deploy.remote.migrate_script, restarts systemd and polls the health path.
       No deployment environment variables are read.
     dry_run: "Print the deploy plan without making changes"
     dry_run_notice: "dry-run: no changes will be made"

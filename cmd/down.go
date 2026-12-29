@@ -2,9 +2,9 @@ package cmd
 
 import (
 	"fmt"
-	"path/filepath"
 	"time"
 
+	"runbook/internal/config"
 	"runbook/internal/proc"
 	"runbook/internal/project"
 
@@ -26,13 +26,13 @@ func newDownCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			root, err := project.FindRoot(dir)
+			root, layout, err := project.FindRoot(dir, config.ResolveLayout)
 			if err != nil {
 				return err
 			}
 
 			pid, err := proc.Stop(proc.StopOptions{
-				PidFile: filepath.Join(root, project.RunDir, project.PIDName),
+				PidFile: layout.PidAbs(root),
 				Grace:   grace,
 				Diag:    cmd.ErrOrStderr(),
 			})

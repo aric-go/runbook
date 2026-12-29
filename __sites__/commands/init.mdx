@@ -5,7 +5,7 @@ description: 在项目根生成 runbook.yml 配置文件
 
 # init
 
-从二进制内嵌模板 `internal/config/assets/runbook.yml.tpl` 在项目根生成 `runbook.yml`。该文件随项目进 git，只放非敏感配置，凭据仍留在被 gitignore 的 `.env.production` 等文件中。
+从二进制内嵌模板 `internal/config/assets/runbook.yml.tpl` 在项目根生成 `runbook.yml`；尚未识别出项目根时（例如新建的单包项目）写入当前目录。该文件随项目进 git，只放非敏感配置，凭据仍留在被 gitignore 的 `.env.production` 等文件中。
 
 别名：`i`
 
@@ -26,11 +26,11 @@ runbook i -f
 
 ## 行为
 
-1. 从 `-c/--cwd`（默认 `.`）向上定位项目根（需含 `package.json`、`apps/web/package.json`、`apps/server/`）。
+1. 从 `-c/--cwd`（默认 `.`）向上定位项目根（workspace 布局或已声明 `project.layout: single` 的目录）；找不到时退回 `-c/--cwd` 指向的目录。
 2. 检查 `<root>/runbook.yml`：已存在且未指定 `-f/--force` 时报错退出，不修改文件。
 3. 将内嵌模板原样写入 `<root>/runbook.yml`，stdout 输出生成路径。
 
-模板提供 `deploy:` 段的本机最小配置（`mode: local`、`target: all`、`level: patch`、`build_script: bun run build:prod`、`local` 段），远端示例以注释给出；文件不含 `version` 字段。构建脚本由用户按项目实际命令修改，留空则 `deploy` 跳过构建。
+模板提供 `project:` 段（`layout`、`dev.script`、`start.*`）与 `deploy:` 段的本机最小配置（`mode: local`、`target: all`、`level: patch`、`bump`、`build_script`、`version_file`、`web_dist`、`local` 段），远端示例（含 `src` / `excludes` / `db_file` / `migrate_script`）以注释给出；文件不含 `version` 字段。单包项目把 `project.layout` 改成 `single`、`start.dir` 改成 `.`、`start.entry` 指向真实入口即可。构建脚本由用户按项目实际命令修改，留空则 `deploy` 跳过构建。
 
 ## 使用示例
 

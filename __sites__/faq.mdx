@@ -17,7 +17,7 @@ runbook -c apps/web bump
 
 ## `bump` 提示 `no top-level "version" field found`
 
-`bump` 只识别顶层字符串 `version`，忽略 `scripts.version` 等嵌套字段。请确认目标 `package.json` 含顶层 `"version": "x.y.z"`，且值符合 `major.minor.patch` 或 `major.minor.patch-<preid>.<n>`。
+`bump` 只识别顶层字符串 `version`，忽略 `scripts.version` 等嵌套字段。文件没有 `version` 时，`bump` 会先在 `name` 之后插入 `"version": "0.0.0"` 再递增，因此新脚手架无需手工补字段；若仍报错，说明文件不是合法 JSON 或无法定位插入点。
 
 ## 如何只让预发布序号 +1
 
@@ -36,19 +36,23 @@ runbook bump -p beta      # 1.0.6-beta.1 -> 1.0.6-beta.2
 
 ## 服务命令提示 `project root not found`
 
-`dev` / `start` / `down` / `logs` 会从当前目录（或 `-c/--cwd`）向上查找同时包含以下三者的目录：
+`dev` / `start` / `down` / `logs` 会从当前目录（或 `-c/--cwd`）向上查找项目根，满足任一条件即可：
 
 ```text
+# workspace 布局
+package.json + apps/web/package.json + apps/server/
+
+# 单包布局（runbook.yml 中声明）
+project:
+  layout: single
 package.json
-apps/web/package.json
-apps/server/
 ```
 
-请确认当前位于该项目的任意子目录内，或用 `-c` 指向项目根及子目录。
+单包项目忘了声明 `project.layout: single` 时，命令会提示找不到项目根；声明了但缺 `package.json` 时也会直接报错说明原因。
 
 ## `start` 健康检查失败
 
-`start` 在 10s 内轮询 `http://localhost:<port>/health`，失败时会自动杀掉子进程、删除 PID 并打印 `.run/server.log` 尾部 20 行。按日志排查后重试；可按需调整：
+`start` 在 `--timeout`（默认 10s）内轮询 `project.start.health_path`（默认 `/health`），失败时会自动杀掉子进程、删除 PID 并打印 `project.start.log_file` 尾部 20 行。按日志排查后重试；可按需调整：
 
 ```bash
 runbook start -H /ready -t 30s
@@ -69,7 +73,7 @@ runbook logs -n 100
 
 ## 如何自定义构建脚本，为什么没有执行构建
 
-在 `runbook.yml` 的 `deploy.build_script` 填写项目实际构建命令（如 `bun run build:prod`、`pnpm build && pnpm build:server`），支持多步 shell 命令；留空或字段缺失则跳过构建，`target: api` 也不会触发构建。远端模式同步的静态产物目录固定为 `apps/web/dist`。用 `runbook deploy -n` 可确认将要执行的脚本原文。
+在 `runbook.yml` 的 `deploy.build_script` 填写项目实际构建命令（如 `bun run build:prod`、`pnpm build && pnpm build:server`），支持多步 shell 命令；留空或字段缺失则跳过构建，`target: api` 也不会触发构建。远端模式同步的静态产物目录由 `deploy.web_dist` 指定（workspace 缺省 `apps/web/dist`，single 布局 `public`），后端代码由 `deploy.remote.src`（single 缺省 `.`，整仓 rsync）控制。用 `runbook deploy -n` 可确认将要执行的脚本原文。
 
 ## `-n/--dry-run` 会做哪些检查
 

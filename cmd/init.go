@@ -25,9 +25,14 @@ func newInitCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			root, err := project.FindRoot(dir)
+			// A single-package project has no workspace layout to discover yet,
+			// so fall back to the working directory when no root is found.
+			root, _, err := project.FindRoot(dir, config.ResolveLayout)
 			if err != nil {
-				return err
+				root, err = project.Dir(dir)
+				if err != nil {
+					return err
+				}
 			}
 			target := filepath.Join(root, config.ProjectFileName)
 			if !force {

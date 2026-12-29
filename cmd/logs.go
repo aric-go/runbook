@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 
+	"runbook/internal/config"
 	"runbook/internal/proc"
 	"runbook/internal/project"
 
@@ -32,11 +32,11 @@ func newLogsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			root, err := project.FindRoot(dir)
+			root, layout, err := project.FindRoot(dir, config.ResolveLayout)
 			if err != nil {
 				return err
 			}
-			logFile := filepath.Join(root, project.RunDir, project.LogName)
+			logFile := layout.LogAbs(root)
 			if _, err := os.Stat(logFile); err != nil {
 				return fmt.Errorf("log file %s: %w (start the server first)", logFile, err)
 			}

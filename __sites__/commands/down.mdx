@@ -5,7 +5,7 @@ description: 向后台服务进程组发送 SIGTERM，并在宽限期后用 SIGK
 
 # down
 
-读取 `.run/server.pid`，停止由 [start](/commands/start) 启动的后台服务并清理 PID 文件。
+读取 `project.start.pid_file`（默认 `.run/server.pid`），停止由 [start](/commands/start) 启动的后台服务并清理 PID 文件。
 
 别名：`dw`
 
@@ -26,7 +26,7 @@ runbook dw -g 2s
 
 ## 执行流程
 
-1. 由项目根读取 `.run/server.pid`：文件不存在时输出 `no running server` 并正常返回；进程已不存在时清理残留 PID 并正常返回。
+1. 由项目根读取 `project.start.pid_file`（默认 `.run/server.pid`）：文件不存在时输出 `no running server` 并正常返回；进程已不存在时清理残留 PID 并正常返回。
 2. 向服务所在进程组发送 `SIGTERM`（组信号失败时回退单进程），等待 `--grace`。
 3. 仍存活则打印诊断并 `SIGKILL` 兜底，短暂等待后删除 PID 文件。
 

@@ -5,7 +5,7 @@ description: 五分钟走通 runbook 的版本递增、本地开发与后台服�
 
 # 快速开始
 
-本指南以常见的 Bun workspaces 项目（如 `konstaui-bun-starter`）为例，走通 `bump`、`dev`、`start`、`logs`、`down` 五个命令。
+本指南以常见的 Bun workspaces 项目（如 `konstaui-bun-starter`）为例，走通 `bump`、`dev`、`start`、`logs`、`down` 五个命令。单包项目（如 `hono-cms-bun-starter`）先在 `runbook.yml` 里写 `project.layout: single` 和 `project.start` 入口，其余用法相同。
 
 ## 1. 安装
 
@@ -51,17 +51,17 @@ runbook dev
 runbook d
 ```
 
-命令从当前目录向上定位项目根，前台执行根 `package.json` 的 `dev` 脚本（通常是 `bun run --parallel` 同时拉起前后端）。按 `Ctrl-C` 时信号会转发到整个子进程组，前后端一起退出，退出码原样透传。详见 [dev](/commands/dev)。
+命令从当前目录向上定位项目根，前台执行 `project.dev.script` 指定的脚本（缺省 `dev`，workspace 项目通常是 `bun run --parallel` 同时拉起前后端）。按 `Ctrl-C` 时信号会转发到整个子进程组，前后端一起退出，退出码原样透传。详见 [dev](/commands/dev)。
 
 ## 4. 后台启动服务
 
 ```bash
 runbook start             # NODE_ENV=development，端口 3300
-runbook up -P             # 生产模式，要求 apps/server/.env.production
+runbook up -P             # 生产模式，配置了 project.start.env_file 时校验其存在
 runbook start -p 3399     # 覆盖端口
 ```
 
-启动后 PID 写入 `.run/server.pid`，日志追加到 `.run/server.log`，并轮询 `/health` 直到就绪；失败时自动杀掉子进程、清理 PID 并打印日志尾部。详见 [start](/commands/start)。
+启动后 PID 写入 `project.start.pid_file`（默认 `.run/server.pid`），日志追加到 `project.start.log_file`（默认 `.run/server.log`），并轮询 `project.start.health_path` 直到就绪；失败时自动杀掉子进程、清理 PID 并打印日志尾部。详见 [start](/commands/start)。
 
 ## 5. 跟踪日志与停止服务
 
@@ -103,7 +103,7 @@ runbook dp web minor             # 位置参数覆盖目标与版本级别
 
 ## 遇到问题
 
-- `bump` 提示 `no top-level "version" field found`：确认已在含 `package.json` 的目录执行，或使用 `-c` 指向该目录
-- 服务命令提示 `project root not found`：当前目录向上需同时存在 `package.json`、`apps/web/package.json`、`apps/server/`
+- `bump` 找不到 `version`：会自动在 `name` 之后插入 `"version": "0.0.0"` 再递增；若报 JSON 错误则检查文件语法
+- 服务命令提示 `project root not found`：当前目录向上需是 workspace 布局（`package.json` + `apps/web/package.json` + `apps/server/`），或含 `runbook.yml` 且声明 `project.layout: single` 的目录
 - `deploy` 提示 `missing runbook.yml`：先运行 `runbook init` 生成配置；构建命令在 `deploy.build_script` 中按需修改
 - 更多排查见[常见问题](/faq)
