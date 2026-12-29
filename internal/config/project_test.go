@@ -37,7 +37,7 @@ func TestInitTemplateIsValidLocalConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ValidateDeploy: %v", err)
 	}
-	if got.Mode != "local" || got.Target != "all" || got.Level != "patch" {
+	if got.Mode != "local" || got.Level != "patch" {
 		t.Fatalf("unexpected defaults: %+v", got)
 	}
 	if got.Local.APIPort != 3300 || got.Local.HealthTimeout != 10*time.Second {
@@ -96,7 +96,7 @@ func TestValidateDeployMatrix(t *testing.T) {
 		t.Fatal(err)
 	}
 	validRemote := RemoteConfig{
-		Host: "prod", AppDir: "/srv/app", WebDir: "/var/www/app", Service: "app-api",
+		Host: "prod", AppDir: "/srv/app", Service: "app-api",
 		HealthTimeout: 5 * time.Second,
 	}
 	tests := []struct {
@@ -106,21 +106,23 @@ func TestValidateDeployMatrix(t *testing.T) {
 	}{
 		{"local defaults", ProjectConfig{Deploy: DeployConfig{Mode: "local", Local: LocalConfig{EnvFile: "apps/server/.env.production"}}}, ""},
 		{"bad mode", ProjectConfig{Deploy: DeployConfig{Mode: "staging"}}, "deploy.mode"},
-		{"bad target", ProjectConfig{Deploy: DeployConfig{Mode: "local", Target: "both"}}, "deploy.target"},
 		{"bad level", ProjectConfig{Deploy: DeployConfig{Mode: "local", Level: "preview"}}, "deploy.level"},
 		{"local missing env", ProjectConfig{Deploy: DeployConfig{Mode: "local", Local: LocalConfig{EnvFile: "missing/.env.production"}}}, "deploy.local.env_file"},
-		{"remote all ok", ProjectConfig{Deploy: DeployConfig{Mode: "remote", Target: "all", Remote: validRemote}}, ""},
-		{"remote web only", ProjectConfig{Deploy: DeployConfig{Mode: "remote", Target: "web", Remote: RemoteConfig{
-			Host: "prod", WebDir: "/var/www/app", HealthTimeout: 5 * time.Second,
-		}}}, ""},
-		{"remote api missing service", ProjectConfig{Deploy: DeployConfig{Mode: "remote", Target: "api", Remote: RemoteConfig{
-			Host: "prod", WebDir: "/var/www/app", AppDir: "/srv/app", HealthTimeout: 5 * time.Second,
+		{"remote ok", ProjectConfig{Deploy: DeployConfig{Mode: "remote", Remote: validRemote}}, ""},
+		{"remote missing app_dir", ProjectConfig{Deploy: DeployConfig{Mode: "remote", Remote: RemoteConfig{
+			Host: "prod", Service: "app-api", HealthTimeout: 5 * time.Second,
+		}}}, "deploy.remote.app_dir"},
+		{"remote missing service", ProjectConfig{Deploy: DeployConfig{Mode: "remote", Remote: RemoteConfig{
+			Host: "prod", AppDir: "/srv/app", HealthTimeout: 5 * time.Second,
 		}}}, "deploy.remote.service"},
-		{"remote unsafe host", ProjectConfig{Deploy: DeployConfig{Mode: "remote", Target: "all", Remote: RemoteConfig{
-			Host: "prod; rm -rf /", AppDir: "/srv/app", WebDir: "/var/www/app", Service: "app-api",
+		{"remote unsafe host", ProjectConfig{Deploy: DeployConfig{Mode: "remote", Remote: RemoteConfig{
+			Host: "prod; rm -rf /", AppDir: "/srv/app", Service: "app-api",
 		}}}, "unsafe characters"},
-		{"remote health path", ProjectConfig{Deploy: DeployConfig{Mode: "remote", Target: "all", Remote: RemoteConfig{
-			Host: "prod", AppDir: "/srv/app", WebDir: "/var/www/app", Service: "app-api", HealthPath: "health",
+		{"remote unsafe branch", ProjectConfig{Deploy: DeployConfig{Mode: "remote", Remote: RemoteConfig{
+			Host: "prod", AppDir: "/srv/app", Service: "app-api", Branch: "main; rm -rf /",
+		}}}, "unsafe characters"},
+		{"remote health path", ProjectConfig{Deploy: DeployConfig{Mode: "remote", Remote: RemoteConfig{
+			Host: "prod", AppDir: "/srv/app", Service: "app-api", HealthPath: "health",
 		}}}, "must start with"},
 	}
 	for _, tt := range tests {
@@ -130,11 +132,16 @@ func TestValidateDeployMatrix(t *testing.T) {
 				if err != nil {
 					t.Fatalf("ValidateDeploy error = %v", err)
 				}
-				if got.Mode == "remote" && got.Remote.HealthTimeout == 30*time.Second && tt.cfg.Deploy.Remote.HealthTimeout == 0 {
-					t.Fatal("remote health timeout default was not applied")
-				}
-				if got.Mode == "remote" && got.Remote.BunRegistry == "" {
-					t.Fatal("remote bun_registry default was not applied")
+				if got.Mode == "remote" {
+					if got.Remote.HealthTimeout == 30*time.Second && tt.cfg.Deploy.Remote.HealthTimeout == 0 {
+						t.Fatal("remote health timeout default was not applied")
+					}
+					if got.Remote.BunRegistry == "" {
+						t.Fatal("remote bun_registry default was not applied")
+					}
+					if got.Remote.InstallArgs != "--frozen-lockfile" {
+						t.Fatalf("install_args default = %q", got.Remote.InstallArgs)
+					}
 				}
 				return
 			}
@@ -194,7 +201,6 @@ func TestValidateDeploySingleLayout(t *testing.T) {
     health_path: /api/health
 deploy:
   mode: remote
-  target: api
   remote:
     host: aly1
     app_dir: /srv/app
@@ -220,24 +226,47 @@ deploy:
 	if got.Bump == nil || !*got.Bump {
 		t.Fatal("bump should default to true")
 	}
-	if got.Remote.Src != "." {
-		t.Fatalf("src = %q, want .", got.Remote.Src)
+	if got.Remote.Branch != "" {
+		t.Fatalf("branch must default to the local branch at runtime: %q", got.Remote.Branch)
 	}
-	if len(got.Remote.Excludes) != len(DefaultExcludes) {
-		t.Fatalf("default excludes not applied: %v", got.Remote.Excludes)
-	}
-	if got.Remote.WebDir != "" {
-		t.Fatalf("web_dir must not be required for api-only deploys: %q", got.Remote.WebDir)
+	if got.Remote.InstallArgs != "--frozen-lockfile" {
+		t.Fatalf("install_args = %q", got.Remote.InstallArgs)
 	}
 	if got.Remote.APIPort != 3210 || got.Remote.HealthPath != "/api/health" {
 		t.Fatalf("layout defaults not inherited: %+v", got.Remote)
 	}
 }
 
+func TestDeprecatedDeployKeys(t *testing.T) {
+	root := t.TempDir()
+	yml := `deploy:
+  mode: remote
+  target: api
+  remote:
+    host: aly1
+    app_dir: /srv/app
+    service: app
+    src: .
+    rsync_delete: true
+`
+	if err := os.WriteFile(filepath.Join(root, ProjectFileName), []byte(yml), 0644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadProject(root)
+	if err != nil {
+		t.Fatalf("LoadProject: %v", err)
+	}
+	got := cfg.DeprecatedDeployKeys()
+	want := []string{"deploy.target", "deploy.remote.src", "deploy.remote.rsync_delete"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("deprecated keys = %v, want %v", got, want)
+	}
+}
+
 func TestValidateDeployLocalWithoutEnvFile(t *testing.T) {
 	root := t.TempDir()
 	cfg := ProjectConfig{Project: ProjectSection{Layout: project.LayoutSingle},
-		Deploy: DeployConfig{Mode: "local", Target: "api"}}
+		Deploy: DeployConfig{Mode: "local"}}
 	got, err := cfg.ValidateDeploy(root, cfg.Layout())
 	if err != nil {
 		t.Fatalf("single layout must not require an env file: %v", err)

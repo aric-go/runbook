@@ -20,13 +20,16 @@ var projectAssets embed.FS
 // ProjectFileName is the project-level configuration shared by subcommands.
 const ProjectFileName = project.ProjectFile
 
-// DefaultExcludes keeps code syncs from overwriting remote secrets, runtime
-// state and the SQLite database (which lives on the server, not in git).
-var DefaultExcludes = []string{
-	".git", "node_modules", ".run", "tmp",
-	".env", ".env.production",
-	"public",
-	"*.sqlite3", "*.sqlite3-shm", "*.sqlite3-wal",
+// DeprecatedDeployKeys are fields from the rsync push model. deploy refuses to
+// run while they are present, so an old runbook.yml fails loudly instead of
+// silently ignoring settings that no longer have any effect.
+var DeprecatedDeployKeys = []string{
+	"deploy.target",
+	"deploy.web_dist",
+	"deploy.remote.src",
+	"deploy.remote.excludes",
+	"deploy.remote.rsync_delete",
+	"deploy.remote.web_dir",
 }
 
 // InitTemplate returns the embedded runbook.yml template used by `runbook init`.
@@ -40,6 +43,15 @@ func InitTemplate() ([]byte, error) {
 type ProjectConfig struct {
 	Project ProjectSection `mapstructure:"project"`
 	Deploy  DeployConfig   `mapstructure:"deploy"`
+
+	// deprecated lists deploy keys found in runbook.yml that the git-pull model
+	// no longer understands; only deploy rejects them.
+	deprecated []string
+}
+
+// DeprecatedDeployKeys returns the legacy deploy keys present in runbook.yml.
+func (c ProjectConfig) DeprecatedDeployKeys() []string {
+	return c.deprecated
 }
 
 // ProjectSection declares the layout used by dev/start/down/logs/deploy. Every
@@ -64,14 +76,14 @@ type StartConfig struct {
 	EnvFile    string `mapstructure:"env_file"`
 }
 
+// DeployConfig mirrors the deploy section. Local restarts the service on this
+// machine; remote updates an existing git clone on the server with a pull.
 type DeployConfig struct {
 	Mode        string       `mapstructure:"mode"`
-	Target      string       `mapstructure:"target"`
 	Level       string       `mapstructure:"level"`
 	Bump        *bool        `mapstructure:"bump"`
 	BuildScript string       `mapstructure:"build_script"`
 	VersionFile string       `mapstructure:"version_file"`
-	WebDist     string       `mapstructure:"web_dist"`
 	Local       LocalConfig  `mapstructure:"local"`
 	Remote      RemoteConfig `mapstructure:"remote"`
 }
@@ -83,25 +95,25 @@ type LocalConfig struct {
 	EnvFile       string        `mapstructure:"env_file"`
 }
 
+// RemoteConfig describes the server-side git clone that deploy updates. No
+// files are uploaded: app_dir is expected to already be a clone of this repo.
 type RemoteConfig struct {
 	Host          string        `mapstructure:"host"`
 	AppDir        string        `mapstructure:"app_dir"`
-	WebDir        string        `mapstructure:"web_dir"`
+	Branch        string        `mapstructure:"branch"` // empty = local current branch
 	Service       string        `mapstructure:"service"`
 	PublicURL     string        `mapstructure:"public_url"`
 	APIPort       int           `mapstructure:"api_port"`
 	HealthPath    string        `mapstructure:"health_path"`
 	HealthTimeout time.Duration `mapstructure:"health_timeout"`
 	BunRegistry   string        `mapstructure:"bun_registry"`
-	RSyncDelete   bool          `mapstructure:"rsync_delete"`
-	// Src is the local path synced to app_dir. Empty keeps the legacy Bun
-	// workspace upload (package.json + bun.lock + apps/server); "." syncs the
-	// whole project, which is what single-package projects use.
-	Src       string   `mapstructure:"src"`
-	Excludes  []string `mapstructure:"excludes"`
-	DBFile    string   `mapstructure:"db_file"`
-	BackupDir string   `mapstructure:"backup_dir"`
-	Migrate   string   `mapstructure:"migrate_script"`
+	// InstallArgs are appended to `bun install`; empty skips the install step.
+	InstallArgs string `mapstructure:"install_args"`
+	// BuildScript runs inside app_dir after the pull, before the restart.
+	BuildScript string `mapstructure:"build_script"`
+	DBFile      string `mapstructure:"db_file"`
+	BackupDir   string `mapstructure:"backup_dir"`
+	Migrate     string `mapstructure:"migrate_script"`
 }
 
 // Layout resolves the project layout with defaults applied.
@@ -158,7 +170,7 @@ func ResolveLayout(root string) (project.Layout, bool, error) {
 }
 
 // safeValueRe rejects whitespace, quotes, shell metacharacters and control
-// characters from values interpolated into remote ssh/rsync commands.
+// characters from values interpolated into remote ssh commands.
 var safeValueRe = regexp.MustCompile(`^[A-Za-z0-9_@:/.+-]+$`)
 
 var legacyEnvVars = []string{
@@ -198,17 +210,19 @@ func LoadProject(root string) (ProjectConfig, error) {
 	if err := v.Unmarshal(&cfg); err != nil {
 		return ProjectConfig{}, fmt.Errorf("parse %s: %w", ProjectFileName, err)
 	}
+	for _, key := range DeprecatedDeployKeys {
+		if v.IsSet(key) {
+			cfg.deprecated = append(cfg.deprecated, key)
+		}
+	}
 	return cfg, nil
 }
 
 // ValidateDeploy applies defaults (guided by the project layout) and checks the
-// deploy section against the mode x target matrix. The returned DeployConfig is
+// deploy section against the mode matrix. The returned DeployConfig is
 // safe to execute.
 func (c ProjectConfig) ValidateDeploy(root string, layout project.Layout) (DeployConfig, error) {
 	cfg := c.Deploy
-	if cfg.Target == "" {
-		cfg.Target = "all"
-	}
 	if cfg.Level == "" {
 		cfg.Level = "patch"
 	}
@@ -216,12 +230,6 @@ func (c ProjectConfig) ValidateDeploy(root string, layout project.Layout) (Deplo
 		cfg.VersionFile = project.WebPackageJSON
 		if layout.Kind == project.LayoutSingle {
 			cfg.VersionFile = project.PackageJSON
-		}
-	}
-	if cfg.WebDist == "" {
-		cfg.WebDist = "apps/web/dist"
-		if layout.Kind == project.LayoutSingle {
-			cfg.WebDist = "public"
 		}
 	}
 	if cfg.Bump == nil {
@@ -233,20 +241,12 @@ func (c ProjectConfig) ValidateDeploy(root string, layout project.Layout) (Deplo
 	default:
 		return cfg, fmt.Errorf("deploy.mode must be local or remote (got %q)", cfg.Mode)
 	}
-	switch cfg.Target {
-	case "all", "web", "api":
-	default:
-		return cfg, fmt.Errorf("deploy.target must be all, web, or api (got %q)", cfg.Target)
-	}
 	switch cfg.Level {
 	case "patch", "minor", "major":
 	default:
 		return cfg, fmt.Errorf("deploy.level must be patch, minor, or major (got %q)", cfg.Level)
 	}
 	if err := validateSafe("deploy.version_file", filepath.ToSlash(cfg.VersionFile)); err != nil {
-		return cfg, err
-	}
-	if err := validateSafe("deploy.web_dist", filepath.ToSlash(cfg.WebDist)); err != nil {
 		return cfg, err
 	}
 
@@ -303,29 +303,18 @@ func (c ProjectConfig) ValidateDeploy(root string, layout project.Layout) (Deplo
 	if r.BunRegistry == "" {
 		r.BunRegistry = "https://registry.npmmirror.com"
 	}
-	if r.Src == "" && layout.Kind == project.LayoutSingle {
-		r.Src = "."
-	}
-	if r.Src != "" && len(r.Excludes) == 0 {
-		r.Excludes = append(r.Excludes, DefaultExcludes...)
+	if r.InstallArgs == "" {
+		r.InstallArgs = "--frozen-lockfile"
 	}
 
-	wantWeb := cfg.Target == "web" || cfg.Target == "all"
-	wantAPI := cfg.Target == "api" || cfg.Target == "all"
 	required := []struct{ name, value string }{
 		{"deploy.remote.host", r.Host},
-	}
-	if wantWeb {
-		required = append(required, struct{ name, value string }{"deploy.remote.web_dir", r.WebDir})
-	}
-	if wantAPI {
-		required = append(required,
-			struct{ name, value string }{"deploy.remote.app_dir", r.AppDir},
-			struct{ name, value string }{"deploy.remote.service", r.Service})
+		{"deploy.remote.app_dir", r.AppDir},
+		{"deploy.remote.service", r.Service},
 	}
 	for _, q := range required {
 		if q.value == "" {
-			return cfg, fmt.Errorf("%s is required for mode: remote, target: %s", q.name, cfg.Target)
+			return cfg, fmt.Errorf("%s is required for mode: remote", q.name)
 		}
 		if err := validateSafe(q.name, q.value); err != nil {
 			return cfg, err
@@ -335,16 +324,12 @@ func (c ProjectConfig) ValidateDeploy(root string, layout project.Layout) (Deplo
 		"deploy.remote.public_url":   r.PublicURL,
 		"deploy.remote.health_path":  r.HealthPath,
 		"deploy.remote.bun_registry": r.BunRegistry,
+		"deploy.remote.branch":       r.Branch,
 	} {
 		if val == "" {
 			continue
 		}
 		if err := validateSafe(name, val); err != nil {
-			return cfg, err
-		}
-	}
-	if r.Src != "" {
-		if err := validateSafe("deploy.remote.src", filepath.ToSlash(r.Src)); err != nil {
 			return cfg, err
 		}
 	}

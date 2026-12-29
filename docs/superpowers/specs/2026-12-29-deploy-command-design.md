@@ -175,3 +175,17 @@ type RemoteConfig struct {
 - `runbook deploy --dry-run` 分别验证 `mode: local` 与 `mode: remote` 的计划输出，不触碰文件与远端。
 - `konstaui-bun-starter` 端到端：用 `deploy.local.api_port: 3401` 避开占用端口，验证 `target` 为 `all` / `web` / `api` 时的版本号、`chore(release)` 提交、构建产物、`/health` 返回 `env: "production"` 与 `runbook down` 干净停止。
 - 远端模式（若采用方案 A）：仅做预检与 dry-run 验证，未确认 `app_dir` / `web_dir` / `service` 与远端 `.env.production` 前不对真实主机执行。
+
+---
+
+## 修订（2026-12-29）：远端改用「服务器 git 克隆 + pull」
+
+本文 §「设计」描述的远端模型是「本地 rsync 上传 + 远端 systemctl 重启」，其中 `target` / `web_dist` / `remote.src` / `remote.excludes` / `remote.rsync_delete` / `remote.web_dir` 为 rsync 模型自带的复杂度。实际使用中服务器上始终保留一份整仓 git 克隆，因此远端改为 pull 模型，详见 [003 - deploy 重构](../requirements/003-deploy-git-pull.md)。
+
+要点（与本文冲突处以本节为准）：
+
+- 配置删除 `deploy.target`、`deploy.web_dist`、`deploy.remote.src` / `excludes` / `rsync_delete` / `web_dir`；`deploy` 遇到这些字段直接报错要求删除。
+- 新增 `deploy.remote.branch`（缺省本地当前分支）、`install_args`（默认 `--frozen-lockfile`，置空跳过安装）、`build_script`（远端构建）；`deploy.build_script` 降级为本地预检。
+- 用法从 `deploy [target] [level]` 变为 `deploy [level]`，新增 `--push` / `--hard`。
+- 远端流水线：校验本地分支已 push → 预检服务器克隆与工具 → `git fetch` + `ff-only merge`（`--hard` 时 `reset --hard`）→ 校验远端 HEAD == 本地 HEAD → `bun install` → 可选远端构建 → `sqlite3 .backup` → 迁移 → `systemctl restart` → 健康检查 → 打印回滚命令。
+- 不再需要「远端依赖预检漏 `runbook`」这类顾虑：`runbook` 已完全不参与远端。

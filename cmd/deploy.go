@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -22,13 +23,13 @@ import (
 )
 
 func newDeployCmd() *cobra.Command {
-	var dryRun bool
+	var dryRun, push, hard bool
 	c := &cobra.Command{
-		Use:     "deploy [target] [level]",
+		Use:     "deploy [level]",
 		Aliases: []string{"dp"},
 		Short:   viper.GetString("commands.deploy.short"),
 		Long:    viper.GetString("commands.deploy.long"),
-		Args:    cobra.MaximumNArgs(2),
+		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dir, err := cmd.Flags().GetString("cwd")
 			if err != nil {
@@ -42,11 +43,12 @@ func newDeployCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if len(args) >= 1 {
-				loaded.Deploy.Target = args[0]
+			if keys := loaded.DeprecatedDeployKeys(); len(keys) > 0 {
+				return fmt.Errorf("%s still contains %s, which the git-pull deploy model dropped; delete them from %s (see docs/requirements/003-deploy-git-pull.md)",
+					config.ProjectFileName, strings.Join(keys, ", "), config.ProjectFileName)
 			}
-			if len(args) >= 2 {
-				loaded.Deploy.Level = args[1]
+			if len(args) >= 1 {
+				loaded.Deploy.Level = args[0]
 			}
 			cfg, err := loaded.ValidateDeploy(root, layout)
 			if err != nil {
@@ -56,9 +58,15 @@ func newDeployCmd() *cobra.Command {
 				fmt.Fprintf(cmd.ErrOrStderr(), viper.GetString("commands.deploy.legacy_env")+"\n", strings.Join(legacy, ", "))
 			}
 
-			deps := []string{"runbook", "bun", "curl", "git"}
-			if cfg.Mode == "remote" {
-				deps = append(deps, "ssh", "rsync")
+			deps := []string{"git"}
+			switch cfg.Mode {
+			case "local":
+				deps = append(deps, "bun")
+			case "remote":
+				deps = append(deps, "ssh")
+				if cfg.Remote.PublicURL != "" {
+					deps = append(deps, "curl")
+				}
 			}
 			programs, err := lookPathAll(deps)
 			if err != nil {
@@ -71,6 +79,8 @@ func newDeployCmd() *cobra.Command {
 				layout:   layout,
 				root:     root,
 				dryRun:   dryRun,
+				push:     push,
+				hard:     hard,
 				verbose:  verbose,
 				out:      cmd.OutOrStdout(),
 				errOut:   cmd.ErrOrStderr(),
@@ -80,6 +90,8 @@ func newDeployCmd() *cobra.Command {
 		},
 	}
 	c.Flags().BoolVarP(&dryRun, "dry-run", "n", false, viper.GetString("commands.deploy.dry_run"))
+	c.Flags().BoolVar(&push, "push", false, viper.GetString("commands.deploy.push"))
+	c.Flags().BoolVar(&hard, "hard", false, viper.GetString("commands.deploy.hard"))
 	return c
 }
 
@@ -89,6 +101,8 @@ type deployRunner struct {
 	layout   project.Layout
 	root     string
 	dryRun   bool
+	push     bool
+	hard     bool
 	verbose  bool
 	out      io.Writer
 	errOut   io.Writer
@@ -121,6 +135,10 @@ func (r *deployRunner) printCommand(name string, args ...string) {
 		quoted[i] = strconv.Quote(a)
 	}
 	fmt.Fprintf(r.out, "  $ %s %s\n", name, strings.Join(quoted, " "))
+}
+
+func (r *deployRunner) printSSH(host, script string) {
+	fmt.Fprintf(r.out, "  $ ssh %s %s\n", host, strconv.Quote(script))
 }
 
 // run executes a local command with root as its working directory, or only
@@ -158,6 +176,7 @@ func (r *deployRunner) runAllowFail(name string, args ...string) {
 	}
 }
 
+// git runs git for its exit code only (used by the release commit).
 func (r *deployRunner) git(args ...string) (int, error) {
 	c := exec.Command(r.programs["git"], args...)
 	c.Dir = r.root
@@ -174,36 +193,63 @@ func (r *deployRunner) git(args ...string) (int, error) {
 	return -1, err
 }
 
-func (r *deployRunner) ssh(host, script string, allowFail bool) error {
-	err := r.sshRaw(host, script, false)
-	if err != nil && allowFail {
-		r.warn("remote command failed: %v", err)
-		return nil
+// gitOut runs git and returns its trimmed stdout.
+func (r *deployRunner) gitOut(args ...string) (string, error) {
+	c := exec.Command(r.programs["git"], args...)
+	c.Dir = r.root
+	var out, errb bytes.Buffer
+	c.Stdout = &out
+	c.Stderr = &errb
+	if err := c.Run(); err != nil {
+		return "", fmt.Errorf("git %s: %w %s", strings.Join(args, " "), err, strings.TrimSpace(errb.String()))
 	}
-	return err
+	return strings.TrimSpace(out.String()), nil
 }
 
-func (r *deployRunner) sshRaw(host, script string, quiet bool) error {
-	args := []string{"-o", "BatchMode=yes", host, script}
+func (r *deployRunner) sshArgs(host, script string) []string {
+	return []string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, script}
+}
+
+// sshRun runs a remote command, streaming its output.
+func (r *deployRunner) sshRun(host, script string) error {
 	if r.dryRun {
-		r.printCommand("ssh", args...)
+		r.printSSH(host, script)
 		return nil
 	}
 	if r.verbose {
 		fmt.Fprintf(r.errOut, "[deploy] ssh %s %s\n", host, script)
 	}
-	c := exec.Command(r.programs["ssh"], args...)
-	if quiet {
-		c.Stdout = io.Discard
-		c.Stderr = io.Discard
-	} else {
-		c.Stdout = r.out
-		c.Stderr = r.errOut
-	}
+	c := exec.Command(r.programs["ssh"], r.sshArgs(host, script)...)
+	c.Stdout = r.out
+	c.Stderr = r.errOut
 	if err := c.Run(); err != nil {
 		return fmt.Errorf("ssh %s: %w", host, err)
 	}
 	return nil
+}
+
+// sshOut runs a remote command and returns its trimmed stdout.
+func (r *deployRunner) sshOut(host, script string) (string, error) {
+	if r.dryRun {
+		r.printSSH(host, script)
+		return "", nil
+	}
+	var out bytes.Buffer
+	c := exec.Command(r.programs["ssh"], r.sshArgs(host, script)...)
+	c.Stdout = &out
+	c.Stderr = r.errOut
+	if err := c.Run(); err != nil {
+		return "", fmt.Errorf("ssh %s: %w", host, err)
+	}
+	return strings.TrimSpace(out.String()), nil
+}
+
+// sshQuiet runs a remote command for its exit status only (health polling).
+func (r *deployRunner) sshQuiet(host, script string) error {
+	c := exec.Command(r.programs["ssh"], r.sshArgs(host, script)...)
+	c.Stdout = io.Discard
+	c.Stderr = io.Discard
+	return c.Run()
 }
 
 func (r *deployRunner) execute() error {
@@ -216,24 +262,22 @@ func (r *deployRunner) execute() error {
 		}
 	}
 	if script := strings.TrimSpace(r.cfg.BuildScript); script != "" {
-		r.step("run build script")
+		r.step("run local build script")
 		if err := r.runScript(script); err != nil {
 			return err
 		}
 	}
 	switch r.cfg.Mode {
 	case "local":
-		if r.cfg.Target == "api" || r.cfg.Target == "all" {
-			if err := r.deployLocal(); err != nil {
-				return err
-			}
+		if err := r.deployLocal(); err != nil {
+			return err
 		}
 	case "remote":
 		if err := r.deployRemote(); err != nil {
 			return err
 		}
 	}
-	r.ok("deploy complete: mode=%s target=%s", r.cfg.Mode, r.cfg.Target)
+	r.ok("deploy complete: mode=%s", r.cfg.Mode)
 	return nil
 }
 
@@ -332,13 +376,12 @@ func (r *deployRunner) deployLocal() error {
 	logFile := r.layout.LogAbs(r.root)
 	healthURL := fmt.Sprintf("http://localhost:%d%s", l.APIPort, l.HealthPath)
 
+	r.step("restart backend (production, port %d)", l.APIPort)
 	if r.dryRun {
-		r.step("restart backend (production, port %d)", l.APIPort)
 		r.printCommand("runbook", "down")
 		r.printCommand("runbook", "start", "-p", strconv.Itoa(l.APIPort), "--prod", "-H", l.HealthPath, "-t", l.HealthTimeout.String())
 		return nil
 	}
-	r.step("restart backend (production, port %d)", l.APIPort)
 	if _, err := proc.Stop(proc.StopOptions{PidFile: pidFile, Grace: 500 * time.Millisecond, Diag: r.errOut}); err != nil {
 		return err
 	}
@@ -364,171 +407,232 @@ func (r *deployRunner) deployLocal() error {
 	return nil
 }
 
+// deployRemote updates the existing git clone in deploy.remote.app_dir and
+// restarts the service. Nothing is uploaded: the server pulls commits this
+// machine has already published.
 func (r *deployRunner) deployRemote() error {
 	rm := r.cfg.Remote
-	if r.cfg.Target == "web" || r.cfg.Target == "all" {
-		if err := r.syncWeb(rm); err != nil {
+	branch := rm.Branch
+	if branch == "" {
+		b, err := r.localBranch()
+		if err != nil {
 			return err
 		}
+		branch = b
 	}
-	if r.cfg.Target == "api" || r.cfg.Target == "all" {
-		if rm.Src != "" {
-			if err := r.syncProject(rm); err != nil {
-				return err
-			}
-		} else if err := r.syncWorkspaceServer(rm); err != nil {
+	r.step("deploy %s -> %s:%s", branch, rm.Host, rm.AppDir)
+
+	r.step("check local %s is pushed", branch)
+	if err := r.checkPushed(branch); err != nil {
+		if !r.dryRun {
+			return err
+		}
+		r.warn("would stop here: %v", err)
+	}
+
+	if r.push {
+		r.step("push %s to origin", branch)
+		if err := r.run("git", "push", "origin", "HEAD:"+branch); err != nil {
 			return err
 		}
 	}
 
-	if rm.PublicURL != "" && r.cfg.Target != "api" {
+	if err := r.preflightRemote(rm); err != nil {
+		return err
+	}
+
+	r.step("pull on %s:%s", rm.Host, rm.AppDir)
+	oldHead, err := r.remoteHead(rm)
+	if err != nil {
+		return err
+	}
+	if oldHead != "" {
+		fmt.Fprintf(r.out, "  old %s\n", shortSHA(oldHead))
+	}
+	sync := "git merge --ff-only origin/" + branch
+	if r.hard {
+		sync = "git reset --hard origin/" + branch
+	}
+	pullScript := "cd " + rm.AppDir + " && git fetch --prune origin && " + sync
+	if err := r.sshRun(rm.Host, pullScript); err != nil {
+		_ = r.sshRun(rm.Host, "cd "+rm.AppDir+" && git status --porcelain")
+		if r.hard {
+			return err
+		}
+		return fmt.Errorf("pull failed on %s: the server clone has local changes or diverged (see git status above); rerun with --hard to reset it to origin/%s", rm.Host, branch)
+	}
+
+	newHead, err := r.remoteHead(rm)
+	if err != nil {
+		return err
+	}
+	if newHead != "" {
+		fmt.Fprintf(r.out, "  new %s\n", shortSHA(newHead))
+	}
+	if !r.dryRun {
+		localHead, err := r.gitOut("rev-parse", "HEAD")
+		if err != nil {
+			return err
+		}
+		if newHead != localHead {
+			return fmt.Errorf("server HEAD %s does not match local HEAD %s; the server did not get what you committed (branch %s?)", shortSHA(newHead), shortSHA(localHead), branch)
+		}
+		r.ok("server checked out %s", shortSHA(newHead))
+	}
+
+	if rm.InstallArgs != "" {
+		r.step("install remote dependencies")
+		script := bunOnPath() + "cd " + rm.AppDir + " && bun install " + rm.InstallArgs + " --registry=" + rm.BunRegistry
+		if err := r.sshRun(rm.Host, script); err != nil {
+			return err
+		}
+		if !r.dryRun {
+			r.ok("remote dependencies ready")
+		}
+	}
+
+	if script := strings.TrimSpace(rm.BuildScript); script != "" {
+		r.step("build on %s", rm.Host)
+		if err := r.sshRun(rm.Host, bunOnPath()+"cd "+rm.AppDir+" && "+script); err != nil {
+			return err
+		}
+		if !r.dryRun {
+			r.ok("remote build done")
+		}
+	}
+
+	if rm.DBFile != "" {
+		if err := r.backupRemoteDB(rm); err != nil {
+			return err
+		}
+	}
+	if script := strings.TrimSpace(rm.Migrate); script != "" {
+		r.step("run remote migrations")
+		cmd := "cd " + rm.AppDir + " && "
+		if rm.DBFile != "" {
+			cmd += "DATABASE_FILE=" + rm.DBFile + " "
+		}
+		cmd += script
+		if err := r.sshRun(rm.Host, cmd); err != nil {
+			return err
+		}
+		if !r.dryRun {
+			r.ok("migrations applied")
+		}
+	}
+
+	r.step("restart service %s", rm.Service)
+	if err := r.sshRun(rm.Host, "systemctl restart "+rm.Service); err != nil {
+		return err
+	}
+	if err := r.waitRemoteHealth(rm); err != nil {
+		if !r.dryRun {
+			_ = r.sshRun(rm.Host, "journalctl -u "+rm.Service+" -n 50 --no-pager")
+		}
+		return err
+	}
+	if !r.dryRun {
+		r.ok("remote backend healthy")
+	}
+
+	if rm.PublicURL != "" {
 		r.step("verify public endpoint %s%s", rm.PublicURL, rm.HealthPath)
 		r.runAllowFail("curl", "-fsS", "-m", "6", rm.PublicURL+rm.HealthPath)
 	}
+
+	if !r.dryRun && newHead != "" {
+		r.ok("deployed %s (%s) on %s", shortSHA(newHead), branch, rm.Host)
+		if oldHead != "" && oldHead != newHead {
+			r.ok("rollback: ssh %s 'cd %s && git reset --hard %s && systemctl restart %s'", rm.Host, rm.AppDir, shortSHA(oldHead), rm.Service)
+		}
+	}
 	return nil
 }
 
-// syncWeb uploads the built static assets to web_dir (workspace layout only).
-func (r *deployRunner) syncWeb(rm config.RemoteConfig) error {
-	dist := r.cfg.WebDist
-	r.step("upload static assets -> %s:%s", rm.Host, rm.WebDir)
-	if err := r.ssh(rm.Host, "mkdir -p -- "+rm.WebDir, false); err != nil {
-		return err
+// preflightRemote makes sure app_dir is already a clone and that the tools the
+// pipeline needs are installed. Deployment never bootstraps the server.
+func (r *deployRunner) preflightRemote(rm config.RemoteConfig) error {
+	r.step("preflight %s:%s", rm.Host, rm.AppDir)
+	if err := r.sshRun(rm.Host, "test -d "+rm.AppDir+"/.git"); err != nil {
+		if r.dryRun {
+			return nil
+		}
+		return fmt.Errorf("deploy.remote.app_dir %s is not a git clone on %s; clone it once, e.g. ssh %s 'git clone <repo-url> %s', then add the gitignored .env.production and the systemd unit %s",
+			rm.AppDir, rm.Host, rm.Host, rm.AppDir, rm.Service)
 	}
-	args := []string{"-az"}
-	if rm.RSyncDelete {
-		args = append(args, "--delete")
+	bins := []string{"git", "curl"}
+	if rm.InstallArgs != "" || rm.BuildScript != "" {
+		bins = append(bins, "bun")
 	}
-	args = append(args, "--no-owner", "--no-group", strings.TrimSuffix(dist, "/")+"/", rm.Host+":"+rm.WebDir+"/")
-	if err := r.run("rsync", args...); err != nil {
-		return err
-	}
-	r.ok("web assets uploaded")
-	return nil
-}
-
-// syncProject syncs a whole single-package project to app_dir, then installs,
-// backs up the SQLite database, runs migrations and restarts the service.
-func (r *deployRunner) syncProject(rm config.RemoteConfig) error {
-	r.step("upload project -> %s:%s", rm.Host, rm.AppDir)
-	if err := r.ssh(rm.Host, "mkdir -p -- "+rm.AppDir, false); err != nil {
-		return err
-	}
-	args := []string{"-az"}
-	if rm.RSyncDelete {
-		args = append(args, "--delete")
-	}
-	args = append(args, "--no-owner", "--no-group")
-	for _, e := range rm.Excludes {
-		args = append(args, "--exclude", e)
-	}
-	args = append(args, strings.TrimSuffix(rm.Src, "/")+"/", rm.Host+":"+rm.AppDir+"/")
-	if err := r.run("rsync", args...); err != nil {
-		return err
-	}
-	r.ok("project synced (remote secrets, .run and *.sqlite3 preserved)")
-
-	r.step("install remote dependencies")
-	install := "{ command -v bun >/dev/null || export PATH=\"/usr/local/bin:$PATH\"; } && " +
-		"cd " + rm.AppDir + " && bun install --frozen-lockfile --registry=" + rm.BunRegistry
-	if err := r.ssh(rm.Host, install, false); err != nil {
-		return err
-	}
-	r.ok("remote dependencies ready")
-
 	if rm.DBFile != "" {
-		if err := r.backupRemoteDB(rm); err != nil {
-			return err
-		}
+		bins = append(bins, "sqlite3")
 	}
-	if script := strings.TrimSpace(rm.Migrate); script != "" {
-		r.step("run remote migrations")
-		cmd := "cd " + rm.AppDir + " && "
-		if rm.DBFile != "" {
-			cmd += "DATABASE_FILE=" + rm.DBFile + " "
-		}
-		cmd += script
-		if err := r.ssh(rm.Host, cmd, false); err != nil {
-			return err
-		}
-		r.ok("migrations applied")
+	var script strings.Builder
+	for _, b := range bins {
+		fmt.Fprintf(&script, "command -v %s >/dev/null || { echo 'missing on server: %s' >&2; exit 1; }; ", b, b)
 	}
-
-	r.step("restart service %s", rm.Service)
-	if err := r.ssh(rm.Host, "systemctl restart "+rm.Service, false); err != nil {
+	if err := r.sshRun(rm.Host, script.String()); err != nil {
 		return err
 	}
-	if !r.dryRun {
-		if err := r.waitRemoteHealth(); err != nil {
-			_ = r.ssh(rm.Host, "journalctl -u "+rm.Service+" -n 50 --no-pager", true)
-			return err
-		}
-		r.ok("remote backend healthy")
-	}
+	r.ok("remote clone and tools ready")
 	return nil
 }
 
-// syncWorkspaceServer keeps the historical Bun workspace upload (root package
-// files + apps/server) for projects that did not set deploy.remote.src.
-func (r *deployRunner) syncWorkspaceServer(rm config.RemoteConfig) error {
-	r.step("upload backend -> %s:%s", rm.Host, rm.AppDir)
-	if err := r.ssh(rm.Host, "mkdir -p -- "+rm.AppDir+"/"+project.ServerDir, false); err != nil {
-		return err
+func (r *deployRunner) remoteHead(rm config.RemoteConfig) (string, error) {
+	script := "cd " + rm.AppDir + " && git rev-parse HEAD"
+	if r.dryRun {
+		r.printSSH(rm.Host, script)
+		return "", nil
 	}
-	if err := r.run("rsync", "-az", "package.json", "bun.lock", rm.Host+":"+rm.AppDir+"/"); err != nil {
-		return err
-	}
-	args := []string{"-az"}
-	if rm.RSyncDelete {
-		args = append(args, "--delete")
-	}
-	args = append(args,
-		"--exclude", "node_modules", "--exclude", "data", "--exclude", ".run",
-		"--exclude", "dist", "--exclude", ".env", "--exclude", ".env.production",
-		project.ServerDir+"/", rm.Host+":"+rm.AppDir+"/"+project.ServerDir+"/")
-	if err := r.run("rsync", args...); err != nil {
-		return err
-	}
-	r.ok("backend code synced (remote .env.production and data/ preserved)")
+	return r.sshOut(rm.Host, script)
+}
 
-	r.step("install remote dependencies")
-	install := "{ command -v bun >/dev/null || export PATH=\"/usr/local/bin:$PATH\"; } && " +
-		"cd " + rm.AppDir + " && bun install --production --filter @starter/server --registry=" + rm.BunRegistry
-	if err := r.ssh(rm.Host, install, false); err != nil {
+func (r *deployRunner) localBranch() (string, error) {
+	b, err := r.gitOut("rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	if b == "HEAD" {
+		return "", errors.New("HEAD is detached; check out the branch you want to deploy")
+	}
+	return b, nil
+}
+
+// checkPushed verifies the server will pull exactly what this machine committed:
+// upstream configured, nothing unmerged, and no local-only commits unless --push.
+func (r *deployRunner) checkPushed(branch string) error {
+	upstream, err := r.gitOut("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
+	if err != nil {
+		return fmt.Errorf("branch %s has no upstream; push it once with 'git push -u origin %s'", branch, branch)
+	}
+	ahead, err := r.countCommits(upstream + "..HEAD")
+	if err != nil {
 		return err
 	}
-	r.ok("remote dependencies ready")
-
-	if rm.DBFile != "" {
-		if err := r.backupRemoteDB(rm); err != nil {
-			return err
-		}
-	}
-	if script := strings.TrimSpace(rm.Migrate); script != "" {
-		r.step("run remote migrations")
-		cmd := "cd " + rm.AppDir + " && "
-		if rm.DBFile != "" {
-			cmd += "DATABASE_FILE=" + rm.DBFile + " "
-		}
-		cmd += script
-		if err := r.ssh(rm.Host, cmd, false); err != nil {
-			return err
-		}
-		r.ok("migrations applied")
-	}
-
-	r.step("restart service %s", rm.Service)
-	if err := r.ssh(rm.Host, "systemctl restart "+rm.Service, false); err != nil {
+	behind, err := r.countCommits("HEAD.." + upstream)
+	if err != nil {
 		return err
 	}
-	if !r.dryRun {
-		if err := r.waitRemoteHealth(); err != nil {
-			_ = r.ssh(rm.Host, "journalctl -u "+rm.Service+" -n 30 --no-pager", true)
-			return err
-		}
-		r.ok("remote backend healthy")
+	if behind > 0 {
+		return fmt.Errorf("local %s is %d commits behind %s; pull before deploying", branch, behind, upstream)
 	}
+	if ahead > 0 {
+		if r.push {
+			r.step("local %s is %d commits ahead of %s, --push publishes them", branch, ahead, upstream)
+			return nil
+		}
+		return fmt.Errorf("local %s is %d commits ahead of %s; push them or rerun with --push", branch, ahead, upstream)
+	}
+	r.ok("local %s is in sync with %s", branch, upstream)
 	return nil
+}
+
+func (r *deployRunner) countCommits(revRange string) (int, error) {
+	out, err := r.gitOut("rev-list", "--count", revRange)
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(out)
 }
 
 // backupRemoteDB snapshots the server-side SQLite file before migrations run.
@@ -547,21 +651,27 @@ func (r *deployRunner) backupRemoteDB(rm config.RemoteConfig) error {
 	dest := backupDir + "/app-" + stamp + ".sqlite3"
 	r.step("backup remote database -> %s", dest)
 	script := "mkdir -p -- " + backupDir + ` && sqlite3 ` + rm.DBFile + ` ".backup ` + dest + `"`
-	if err := r.ssh(rm.Host, script, false); err != nil {
+	if err := r.sshRun(rm.Host, script); err != nil {
 		return err
 	}
-	r.ok("database backed up")
+	if !r.dryRun {
+		r.ok("database backed up")
+	}
 	return nil
 }
 
-func (r *deployRunner) waitRemoteHealth() error {
-	rm := r.cfg.Remote
+func (r *deployRunner) waitRemoteHealth(rm config.RemoteConfig) error {
 	url := fmt.Sprintf("http://localhost:%d%s", rm.APIPort, rm.HealthPath)
 	script := "curl -fsS -m 2 " + url
+	r.step("health check %s", url)
+	if r.dryRun {
+		r.printSSH(rm.Host, script)
+		return nil
+	}
 	deadline := time.Now().Add(rm.HealthTimeout)
 	var lastErr error
 	for {
-		lastErr = r.sshRaw(rm.Host, script, true)
+		lastErr = r.sshQuiet(rm.Host, script)
 		if lastErr == nil {
 			return nil
 		}
@@ -570,6 +680,19 @@ func (r *deployRunner) waitRemoteHealth() error {
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
+}
+
+// bunOnPath guards commands against non-login ssh sessions where /usr/local/bin
+// is missing from PATH.
+func bunOnPath() string {
+	return `{ command -v bun >/dev/null || export PATH="/usr/local/bin:$PATH"; } && `
+}
+
+func shortSHA(sha string) string {
+	if len(sha) > 7 {
+		return sha[:7]
+	}
+	return sha
 }
 
 func lookPathAll(names []string) (map[string]string, error) {

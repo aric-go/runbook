@@ -165,7 +165,7 @@ runbook init          # 生成 runbook.yml；已存在时报错
 runbook i -f          # 覆盖已存在的文件
 ```
 
-生成文件按子命令分段：`project:`（`layout` / `dev` / `start`）与 `deploy:`（`mode` / `target` / `level` / `bump` / `build_script` / `version_file` / `web_dist` / `local`，远端示例以注释给出），不含 `version` 字段；文件随项目进 git，只放非敏感配置，凭据留在被 gitignore 的 `.env.production`。
+生成文件按子命令分段：`project:`（`layout` / `dev` / `start`）与 `deploy:`（`mode` / `level` / `bump` / `build_script` / `version_file` / `local`，远端示例以注释给出），不含 `version` 字段；文件随项目进 git，只放非敏感配置，凭据留在被 gitignore 的 `.env.production`。
 
 | Flag | 说明 |
 | --- | --- |
@@ -173,27 +173,37 @@ runbook i -f          # 覆盖已存在的文件
 
 ## `deploy`（别名 `dp`）
 
-读取项目根 `runbook.yml` 的 `deploy:` 段，校验后执行「版本号递增 → 可选构建 → 服务启停 / 远端发布」：
+读取项目根 `runbook.yml` 的 `deploy:` 段，校验后执行「版本号递增 → 可选本地构建 → 本机重启 / 服务器 pull 重启」：
 
 - 版本递增：按 `deploy.version_file`（workspace 缺省 `apps/web/package.json`，single 缺省 `package.json`）递增并提交 `chore(release): vX.Y.Z`；`deploy.bump: false` 可跳过。
-- `deploy.build_script` 非空时在项目根执行（模板默认 `bun run build:prod`，single 项目通常留空）。
+- `deploy.build_script` 非空时在项目根执行，作为本地预检（其产物不上传，远端构建用 `remote.build_script`）。
 - `mode: local`：复用 `internal/proc` 以 `NODE_ENV=production` 重启后端并轮询健康检查。
-- `mode: remote`：
-  - `target: web`：`rsync` 上传 `deploy.web_dist` 到 `deploy.remote.web_dir`。
-  - `target: api`：`deploy.remote.src` 非空时整仓 rsync 到 `app_dir`（single 布局缺省 `.`，用内置排除清单跳过 `.git` / `node_modules` / `.run` / `public` / `.env*` / `*.sqlite3*`），否则保持「`package.json` + `bun.lock` + `apps/server`」的 workspace 上传；随后远端 `bun install`、按 `db_file` 用 `sqlite3 .backup` 备份库、执行 `migrate_script`、`systemctl restart`、验收健康检查。`backup_dir` 写相对路径挂到 `app_dir` 下，写绝对路径则原样使用（适合与库同盘持久化）。
-  - `rsync --delete` 默认关闭，由 `deploy.remote.rsync_delete` 显式开启；`deploy.remote.excludes` 可覆盖内置排除清单。
+- `mode: remote`：服务器上保留一份整仓 git 克隆（`deploy.remote.app_dir`），**不上传任何文件**，流水线为：
+  1. 校验本地分支已 push：无 upstream / 落后上游 / 领先上游（未加 `--push`）都会中止；加 `--push` 则先 `git push origin HEAD:<branch>`。
+  2. 预检远端：`app_dir` 必须是已有克隆（不会自动 clone），并检查 `git` / `curl` / `bun` / `sqlite3` 是否就位。
+  3. `git fetch --prune origin` + `git merge --ff-only origin/<branch>`（`--hard` 改为 `reset --hard`），失败时打印远端 `git status --porcelain`。
+  4. 校验远端 `HEAD` 与本地 `HEAD` 一致，不一致即中止。
+  5. `bun install <install_args>`（默认 `--frozen-lockfile`，置空则跳过）、可选 `remote.build_script`。
+  6. 按 `db_file` 用 `sqlite3 .backup` 备份库（`backup_dir` 相对挂 `app_dir` 下，绝对原样使用）→ 带 `DATABASE_FILE=` 执行 `migrate_script` → `systemctl restart <service>` → 轮询健康检查。
+  7. 输出 old/new commit 与回滚命令（`git reset --hard <old> && systemctl restart <service>`）。
+  - 运行期数据（库、上传目录、`.env.production`）由项目 `.gitignore` 保证不被 git 管，不再需要 rsync 排除清单。
+  - 旧配置字段 `deploy.target` / `deploy.web_dist` / `deploy.remote.src` / `excludes` / `rsync_delete` / `web_dir` 已废弃，`deploy` 遇到会直接报错要求删除。
 - `-n/--dry-run` 只做配置与依赖预检并打印计划，不产生副作用；旧 `DEPLOY_*` / `BUN_REGISTRY` / `API_PORT` 环境变量会被提示并忽略。
 
 ```sh
 runbook init                     # 首次生成配置
 runbook deploy -n                # 预演计划
-runbook deploy                   # 按 deploy.target / deploy.level 执行
-runbook dp web minor             # 位置参数覆盖目标与版本级别
+runbook deploy                   # 按 deploy.mode / deploy.level 执行
+runbook dp minor                 # 位置参数覆盖版本级别
+runbook dp --push                # 领先上游时先 push 再部署
+runbook dp --hard                # 服务器有本地改动时重置到 origin/<branch>
 ```
 
 | Flag | 说明 |
 | --- | --- |
 | `-n, --dry-run` | 只打印将要执行的步骤与命令，不修改文件与远端 |
+| `--push` | 部署前把当前分支推到 `origin`（本地领先上游时必须） |
+| `--hard` | 远端用 `git reset --hard origin/<branch>` 而不是 `--ff-only` |
 
 ## 设计与计划
 

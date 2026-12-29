@@ -17,12 +17,10 @@ project:
 
 deploy:
   mode: local                          # local | remote
-  target: all                          # all | web | api，可被位置参数 $1 覆盖
-  level: patch                         # patch | minor | major，可被位置参数 $2 覆盖
+  level: patch                         # patch | minor | major，可被位置参数覆盖
   bump: true                           # false 跳过版本递增
-  build_script: bun run build:prod     # 用户可配置的构建脚本；留空则跳过构建
+  build_script: bun run build:prod     # 本地预检/构建脚本；留空跳过（产物不上传）
   version_file: apps/web/package.json  # 递增版本号的文件，single 布局填 package.json
-  web_dist: apps/web/dist              # 静态产物目录，single 布局通常填 public
 
   local:
     api_port: 3300
@@ -30,20 +28,21 @@ deploy:
     health_timeout: 10s
     env_file: apps/server/.env.production
 
+  # remote 模型：服务器上放一份整仓 git 克隆，deploy 只做 pull + 装依赖 + 迁移 + 重启，
+  # 不上传任何文件。运行期数据（库、上传、.env.production）由项目 .gitignore 保证。
   # 切换到 mode: remote 时取消注释并按需填写：
   # remote:
   #   host: prod                       # ssh 别名
-  #   app_dir: /srv/konstaui-bun-starter
-  #   web_dir: /var/www/example.com
-  #   service: konstaui-bun-starter-api
+  #   app_dir: /srv/konstaui-bun-starter   # 服务器上已有的克隆（绝对路径）
+  #   branch: ""                       # 留空＝本地当前分支；显式写死更稳
+  #   service: konstaui-bun-starter-api    # systemd unit
   #   public_url: https://example.com  # 可选，公网验收
   #   api_port: 3300
   #   health_path: /health
   #   health_timeout: 30s
   #   bun_registry: https://registry.npmmirror.com
-  #   rsync_delete: false              # 默认 false，显式开启 rsync --delete
-  #   src: ""                          # single 布局填 "."，整仓 rsync；留空走 workspace 上传
-  #   excludes: []                     # 留空时 src 非空才使用内置排除清单
+  #   install_args: --frozen-lockfile  # 追加到 bun install；留空跳过安装
+  #   build_script: ""                 # 远端构建，例如 "bun run build"
   #   db_file: ""                      # 例如 /var/lib/app/app.sqlite3，部署前用 sqlite3 .backup 备份
   #   backup_dir: backups              # 备份目录：相对路径挂 app_dir 下，绝对路径原样使用
   #   migrate_script: ""               # 例如 "bun db/migrate.ts"，重启前在远端执行
