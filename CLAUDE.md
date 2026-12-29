@@ -49,7 +49,7 @@ go test -v ./...
 go test ./internal/config
 
 # 文档站（需要全局 @rspress/core）
-pnpm docs
+pnpm docs:dev
 pnpm docs:build
 pnpm docs:preview
 ```
@@ -70,7 +70,8 @@ internal/project/               解析 -c/--cwd、FindRoot 服务命令项目根
 internal/proc/                  PID 原子读写、后台脱离启动、优雅停止与 SIGKILL 兜底、进程组信号转发、健康轮询、日志尾部诊断与持续跟踪
 internal/version/               顶层 version 字节定位、semver 递增、原位替换（含表驱动测试）
 justfile                         构建、运行、上传任务
-__sites__/index.md               单页文档站（Rspress）
+__sites__/                       多页 Rspress 文档（mdx + _meta.json + styles/custom.css）
+rspress.config.ts                文档站导航、侧边栏与 base 配置
 docs/requirements/              需求与实施计划（NNN-标题.md）
 ```
 
@@ -78,7 +79,7 @@ docs/requirements/              需求与实施计划（NNN-标题.md）
 
 **配置**：`//go:embed assets/strings.yml` 把文案编译进二进制，`InitConfig()` 用 `viper.ReadConfig(f)` 从 embed.FS 读取。当前没有外部配置文件；用户级配置若需要，约定位置为 `~/.config/<cli_name>/config.yml`。
 
-**文档站**：Rspress 全局命令，文档只有 `__sites__/index.md` 一个文件。`--base /runbook/` 已写进 package.json 脚本。发布工作流默认放在 `.github/disabled/docs.yml`，需要时自行移到 `.github/workflows/` 并把 Pages source 设为 GitHub Actions。
+**文档站**：Rspress 2 多页文档（参考 `aric-go/gfl`），结构为 `__sites__/index.mdx`（介绍）、`quick-start.mdx`、`commands/*.mdx`、`faq.mdx`、`_meta.json` 与 `styles/custom.css`；导航与侧边栏集中在根目录 `rspress.config.ts`，用纯对象导出（不 import `@rspress/core`），以兼容全局安装的 Rspress 与无本地 node_modules 的 CI。`--base /runbook/` 已写进 package.json 脚本。发布工作流默认放在 `.github/disabled/docs.yml`，需要时自行移到 `.github/workflows/` 并把 Pages source 设为 GitHub Actions。
 
 ## 新增命令
 
@@ -87,7 +88,7 @@ docs/requirements/              需求与实施计划（NNN-标题.md）
 3. 所有 flag 必须用带短名的 `StringP` / `BoolP` / `IntP` 等 `P` 系列方法，不要使用无短名的 `String` / `Bool` / `Int`。
 4. 文案集中在 `internal/config/assets/strings.yml`，由 Viper 读取，不硬编码在命令里。
 5. 有初始化 `init` 命令时，模板文件放在 `internal/config/assets/`，用 `//go:embed` 打进二进制。
-6. 更新后同步 `README.md`、`llms.txt` 和 `__sites__/index.md`。
+6. 更新后同步 `README.md` 与文档站：在 `__sites__/commands/` 新增对应 `.mdx`、更新两份 `_meta.json`、`__sites__/index.mdx` 命令速览与 `rspress.config.ts` 的 `commandGroups`。
 7. `docs/requirements/` 下按 `NNN-标题.md` 三位数字编号命名（如 `001-prompt.md`），新文档沿用下一个可用编号；`docs/superpowers/` 沿用其自身规则。
 
 ## 测试策略

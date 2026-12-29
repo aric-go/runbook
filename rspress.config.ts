@@ -23,7 +23,9 @@ const commandGroups: CommandGroup[] = [
   },
 ];
 
-export default defineConfig({
+// Plain object export (no @rspress/core import) so the config works with a
+// globally installed Rspress as well as in CI without local node_modules.
+export default {
   root: SITE_ROOT,
   title: 'runbook',
   description: 'Reusable Go CLI for project tasks, releases, and daemon lifecycle.',
@@ -72,4 +74,4 @@ export default defineConfig({
       },
     ],
   },
-});
+};

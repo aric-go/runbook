@@ -2,6 +2,7 @@
   "name": "runbook",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "description": "Reusable Go CLI for project tasks, releases, and daemon lifecycle.",
   "license": "MIT",
   "scripts": {
