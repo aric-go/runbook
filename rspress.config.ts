@@ -1,5 +1,4 @@
 import * as path from 'node:path';
-import { defineConfig } from '@rspress/core';
 
 const BASE = process.env.DOC_BASE || '/runbook/';
 const SITE_ROOT = path.resolve(process.cwd(), '__sites__');
