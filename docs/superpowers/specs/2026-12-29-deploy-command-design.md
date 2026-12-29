@@ -1,0 +1,154 @@
+# 设计：`deploy` 子命令与项目级 `runbook.yml`
+
+日期：2026-12-29
+
+## 背景
+
+`konstaui-bun-starter` 已完成前 5 个命令（`bump` / `dev` / `start` / `down` / `logs`）向 `runbook` 的迁移，但 `bin/deploy` 仍留在项目内。该脚本有 189 行，通过 7 个 `DEPLOY_*` 环境变量、`API_PORT`、`BUN_REGISTRY` 与两个位置参数控制行为，并以 `DEPLOY_HOST` 是否非空隐式切换本机验证 / 远端发布两种模式；同时存在远端依赖预检漏 `runbook`、远端端口与本机耦合、健康检查窗口固定 10s、shell 字符串拼接等缺陷。
+
+两份前置文档已给出结论与配置契约：
+
+- `~/github/aric-tpls/konstaui-bun-starter/docs/001-deploy-analysis.md`：`bin/deploy` 全链路分析、8 类风险与简化方案 A / B / C。
+- `~/github/aric-tpls/konstaui-bun-starter/docs/002-deploy-config.md`：项目级配置 `runbook.yml` 的写法——按子命令分段、当前仅落地 `deploy:` 段、取消整套环境变量、无 `version` 字段。
+
+本文回答：**在 `runbook` 中如何设计 `deploy` 子命令**，以及它需要引入的项目级配置加载机制。
+
+### 与既有约束的关系
+
+`docs/requirements/002-implementation-plan.md` §1 曾定下「零配置文件」与「最小命令集 5 个」两条硬约束。本设计是**有意识的修订**，而非遗漏：
+
+1. 配置项过多且存在模式切换，继续用 flag + 环境变量会重现 `bin/deploy` 的隐式行为与校验分散问题。
+2. 项目级 `runbook.yml` **按需加载**：`bump` / `dev` / `start` / `down` / `logs` 仍保持零配置可用，不因引入配置文件而改变既有命令的行为或增加使用门槛。
+3. 顶层按子命令分段，为后续命令预留扩展位，避免每个命令各建一个配置文件。
+
+---
+
+## 设计
+
+### 1. 命令定义
+
+| 项 | 值 |
+|---|---|
+| 命令名 | `deploy` |
+| 别名 | `dp`（对齐 `konstaui-bun-starter` 的 `just dp`） |
+| 用法 | `runbook deploy [target] [level]` |
+| 位置参数 | `target`：`all` \| `web` \| `api`（默认取 `deploy.target`）；`level`：`patch` \| `minor` \| `major`（默认取 `deploy.level`） |
+| 新增 flag | `-n/--dry-run`：只做配置与依赖校验，打印将要执行的步骤与外部命令，不产生副作用 |
+| 全局 flag | `-c/--cwd`（项目根定位起点，默认 `.`）、`-V/--verbose` |
+| 文案 | `short` / `long` / flag 说明集中在 `internal/config/assets/strings.yml`，遵循 `CLAUDE.md`「所有 flag 用 `P` 系列方法」的约定 |
+
+`justfile` 中的 `deploy` 保持一行薄包装：`@runbook deploy {{target}} {{level}}`；不再透传任何环境变量。
+
+### 2. 项目级配置加载
+
+- **文件**：项目根 `runbook.yml`（入 `.gitignore`），模板 `runbook.example.yml` 入 git。无 `version` 字段。
+- **定位**：从 `-c/--cwd` 出发调用 `internal/project.FindRoot` 定位项目根，再读取根目录 `runbook.yml`；`deploy.local.env_file` 等相对路径均相对项目根解析。
+- **与内置文案隔离**：`internal/config/config.go` 的 `InitConfig()` 继续用 `//go:embed` 读取全局 `strings.yml`。新增 `config.LoadProject(root string)`，使用**独立的 `*viper.Viper` 实例**读取 `runbook.yml` 并反序列化为强类型结构，不向全局 viper 合并，避免键污染与命令文案被覆盖。
+
+```go
+type ProjectConfig struct {
+    Deploy DeployConfig `mapstructure:"deploy"`
+}
+
+type DeployConfig struct {
+    Mode   string       `mapstructure:"mode"`   // local | remote
+    Target string       `mapstructure:"target"` // all | web | api
+    Level  string       `mapstructure:"level"`  // patch | minor | major
+    Local  LocalConfig  `mapstructure:"local"`
+    Remote RemoteConfig `mapstructure:"remote"`
+}
+
+type LocalConfig struct {
+    APIPort       int    `mapstructure:"api_port"`
+    HealthPath    string `mapstructure:"health_path"`
+    HealthTimeout string `mapstructure:"health_timeout"`
+    EnvFile       string `mapstructure:"env_file"`
+}
+
+type RemoteConfig struct {
+    Host          string `mapstructure:"host"`
+    AppDir        string `mapstructure:"app_dir"`
+    WebDir        string `mapstructure:"web_dir"`
+    Service       string `mapstructure:"service"`
+    PublicURL     string `mapstructure:"public_url"`
+    APIPort       int    `mapstructure:"api_port"`
+    HealthPath    string `mapstructure:"health_path"`
+    HealthTimeout string `mapstructure:"health_timeout"`
+    BunRegistry   string `mapstructure:"bun_registry"`
+    RSyncDelete   bool   `mapstructure:"rsync_delete"`
+}
+```
+
+未知顶层段忽略（向前兼容其他子命令），`deploy:` 段缺失则报错。
+
+### 3. 校验前置（一次性、无副作用）
+
+在 `RunE` 开头按 `002-deploy-config.md` §5 顺序完成，任一失败直接返回错误且不触碰文件与远端：
+
+1. `runbook.yml` 存在；缺失时提示 `cp runbook.example.yml runbook.yml`。
+2. `deploy:` 段存在，其他未知顶层段忽略。
+3. 枚举白名单：`mode`、`target`、`level`。
+4. 按 `mode × target` 校验条件必填（`local.api_port` / `local.env_file`；`remote.host` / `remote.web_dir` / `remote.app_dir` / `remote.service`）。
+5. 字符串字段安全校验：`host`、`app_dir`、`web_dir`、`service`、`public_url` 只允许安全字符，禁止空白、引号、`;`、`$`、反引号与换行。
+6. 依赖预检：本机 `runbook`、`bun`、`curl`、`git`；`mode: remote` 再检 `ssh`、`rsync`。
+7. `mode` 无关的另一侧配置段忽略，不因缺失报错。
+8. 旧环境变量检测：若仍残留 `DEPLOY_*` / `API_PORT` / `BUN_REGISTRY`，打印一次迁移提示并忽略，不参与任何分支判断。
+
+健康检查端口与超时分别来自 `deploy.local` 与 `deploy.remote`，彻底解耦本机与远端（修复 001 §7.3、§7.4）；依赖预检统一包含 `runbook`（修复 001 §7.1）。
+
+### 4. 执行编排
+
+| 阶段 | 本机模式（`mode: local`） | 远端模式（`mode: remote`） |
+|---|---|---|
+| 版本递增 | `target ∈ {web, all}` 时调用 `internal/version` 递增 `apps/web/package.json`（复用 `bump` 逻辑，不启动子进程），并 `git commit -m "chore(release): vX.Y.Z" -- apps/web/package.json` | 同左 |
+| 前端构建 | `bun run build:prod` → `apps/web/dist` | 同左 |
+| 服务启停 | `target ∈ {api, all}` 时复用 `internal/proc.Stop` + `Start`，按 `deploy.local` 传入端口、`NODE_ENV=production`、`health_path`、`health_timeout` | `target ∈ {web, all}`：`rsync` 静态产物到 `web_dir`；`target ∈ {api, all}`：`rsync` 代码到 `app_dir/apps/server`、远端 `bun install --production --filter @starter/server --registry=...`、`systemctl restart <service>` |
+| 验收 | 复用 `internal/proc` 的健康轮询，打印 `http://localhost:<api_port><health_path>` | 轮询远端 `http://<host>:<api_port><health_path>`；`public_url` 非空时额外验收公网 `/health`，失败仅警告 |
+
+**关键实现约束**
+
+- 所有外部命令使用 `exec.Command(name, args...)` 参数数组，不拼接 shell 字符串（修复 001 §7.5）；`--dry-run` 输出将执行的命令与参数供人工核对。
+- 版本提交仍先于构建（001 §7.2），沿用现有脚本行为；不做自动回滚（001 §7.7）。
+- 远端 `rsync --delete` 仅在 `deploy.remote.rsync_delete: true` 时启用，默认关闭，避免误删线上文件。
+- 跨平台：本机模式与其他命令一致；远端模式依赖 `ssh` / `rsync`，在 Windows 上预检失败时给出明确错误（与 `start` / `down` 的处理方式一致）。
+
+### 5. 同步与迁移清单
+
+实现 `deploy` 时需同步：
+
+| 位置 | 改动 |
+|---|---|
+| `cmd/deploy.go`、`cmd/root.go`、`strings.yml` | 新命令注册、别名 `dp`、文案与 `-n/--dry-run` |
+| `internal/config/` | `LoadProject` + 配置结构 + 表驱动校验测试 |
+| `CLAUDE.md` | 架构树、配置章节（补充项目级 `runbook.yml`）、新增命令约定 |
+| `docs/requirements/002-implementation-plan.md` | 修订 §1 硬约束与 §7 迁移表（增加 `just deploy` → `runbook deploy`） |
+| `__sites__/` | 新增 `commands/deploy.mdx`、更新两份 `_meta.json`、`index.mdx` 命令速览与 `rspress.config.ts` 的 `commandGroups` |
+| `README.md` | 命令列表补充 `deploy` 与 `runbook.example.yml` 说明 |
+| 样本项目 `konstaui-bun-starter` | `justfile` 薄包装改为 `runbook deploy`；删除 `bin/deploy`；新增 `runbook.example.yml`、`.gitignore` 加入 `runbook.yml`；清理 `AGENTS.md` / `README.md` 中的 `DEPLOY_*` 说明 |
+
+---
+
+## 不做的事
+
+- 不做 `init` 命令生成 `runbook.yml`；模板直接提供 `runbook.example.yml`。
+- 不做用户级 `~/.config/runbook/config.yml`，也不做多环境 profile、配置继承或 `version` 字段（已确认不需要）。
+- 不读取任何环境变量作为部署配置回退，避免隐式覆盖。
+- 不做回滚机制、灰度发布、并发锁与远端 `sudo` 权限自动修复。
+- 不新增 `status` / `build` / `serve` 等其他子命令。
+
+---
+
+## 待评审决策
+
+1. **功能范围**：采用 001 文档 §8 的方案 A（本机 + 远端双模式，完整 `deploy.local` / `deploy.remote`），还是方案 B（仅本机验证，`deploy.remote` 首期不落地，需要时再拆独立命令）？本设计按 A 给出完整结构，选 B 时只需裁剪 `RemoteConfig` 与远端执行分支。
+2. **`-n/--dry-run`** 是否纳入首期？建议纳入：远端 `rsync` + `systemctl restart` 属于高风险操作，dry-run 是低成本的安全阀。
+
+---
+
+## 验证
+
+- 表驱动单元测试：配置解析与 7 条校验规则（枚举、条件必填、非法字符、未知顶层段忽略、旧环境变量提示）。
+- `bash -n` 类静态检查对应 `gofmt -l .`、`go vet ./...`、`go test -race ./...`、`just build-all`。
+- `runbook deploy --dry-run` 分别验证 `mode: local` 与 `mode: remote` 的计划输出，不触碰文件与远端。
+- `konstaui-bun-starter` 端到端：用 `deploy.local.api_port: 3401` 避开占用端口，验证 `target` 为 `all` / `web` / `api` 时的版本号、`chore(release)` 提交、构建产物、`/health` 返回 `env: "production"` 与 `runbook down` 干净停止。
+- 远端模式（若采用方案 A）：仅做预检与 dry-run 验证，未确认 `app_dir` / `web_dir` / `service` 与远端 `.env.production` 前不对真实主机执行。
