@@ -1,0 +1,92 @@
+---
+title: check
+description: 按 project.check 顺序跑检查步骤，并起一次隔离的 smoke 验证生产入口
+---
+
+# check
+
+读取 `runbook.yml` 的 `project.check`：先按顺序执行 `steps`（失败即停），再起一次独立的 smoke（启动入口、探健康、停掉），最后打印耗时与结果。
+
+别名：`ch`
+
+## 语法
+
+```bash
+runbook check [flags]
+runbook ch -n
+runbook check --no-smoke
+```
+
+## 参数
+
+| 参数 | 短名 | 说明 |
+|------|------|------|
+| `--no-smoke` |  | 只跑 `steps`，跳过 smoke |
+| `--port <int>` | `-p` | smoke 端口，`0` 表示自动挑空闲端口（默认取 `project.check.port`） |
+| `--env <name>` | `-e` | smoke 的 `NODE_ENV`，默认取 `project.check.env`（`production`） |
+| `--timeout <dur>` | `-t` | smoke 健康检查预算，默认取 `project.check.timeout`（`20s`） |
+| `--dry-run` | `-n` | 只打印步骤与 smoke 计划，不执行 |
+
+全局参数：`-c/--cwd`、`-V/--verbose`。
+
+## 配置
+
+```yaml
+project:
+  start:
+    entry: app/server.tsx
+    port: 3210
+    health_path: /api/health
+  check:
+    steps:                    # 顺序执行，sh -c，失败即停
+      - bunx tsc --noEmit
+      - bun run css:build
+    smoke: true               # false = 只跑 steps
+    env: production           # smoke 的 NODE_ENV
+    port: 0                   # 0 = 自动分配空闲端口
+    timeout: 20s
+```
+
+| 字段 | 默认值 | 说明 |
+|------|--------|------|
+| `steps` | `[]` | 空数组时跳过步骤阶段，check 等于只做 smoke |
+| `smoke` | `true` | `false` 时只跑 steps |
+| `env` | `production` | `production` 且配置了 `project.start.env_file` 时校验该文件存在 |
+| `port` | `0` | `0` 由内核分配空闲端口；写死端口用于验证端口相关代码 |
+| `timeout` | `20s` | smoke 健康检查总预算 |
+
+## 执行流程
+
+1. 定位项目根，读取并校验 `project.check`；`-n` 时打印计划后返回。
+2. `steps` 逐条在项目根通过 `sh -c` 执行，stdout/stderr 直通；任一步非零退出立即中止，并报告失败序号与命令。
+3. smoke：
+   - 用 `.run/check.pid` 与 `.run/check.log`（跟随 `project.start.pid_file` 所在目录）启动入口，**不写 `project.start.pid_file`**；
+   - 端口默认由内核分配，避开正在运行的 dev 或后台服务；
+   - 轮询 `project.start.health_path` 直到通过（`proc.Start` 内置，无需额外探测）；
+   - 然后用 2s 宽限期优雅停止，必要时 `SIGKILL` 兜底并清理 pid。
+4. 汇总：`✓ check complete in 1.4s (2 steps, smoke ok on :61885)`。
+
+## 使用示例
+
+```bash
+runbook check                # steps + smoke
+runbook check --no-smoke     # 只跑 steps
+runbook check -n             # 预演
+runbook check -p 3210        # 用固定端口做端口敏感验证
+runbook check -e development # 本机没有 .env.production 时退让
+```
+
+## 注意
+
+- smoke 与正在运行的 `start` / `dev` 完全隔离：不读它们的 pid，不会杀掉它们，也不会把它们的健康响应当成本次 smoke 通过。
+- `env: production` 且配置了 `env_file` 时，本机缺少该文件会直接失败并提示，用 `--env development` 退让。
+- 中断过的运行可能残留 `.run/check.pid`，下次 check 会先清理。
+- `steps` 只放非交互、有明确退出码的命令；长驻或交互式命令请交给 `dev`。
+- Windows 仅保证编译通过，smoke 阶段会提示改用 `--no-smoke`。
+
+## 相关
+
+- [start](/commands/start)
+- [down](/commands/down)
+- [ps](/commands/ps)
+- [命令总览](/commands)

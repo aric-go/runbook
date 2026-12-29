@@ -16,6 +16,8 @@ const commandGroups: CommandGroup[] = [
       { text: 'start · 后台启动', link: '/commands/start' },
       { text: 'down · 停止服务', link: '/commands/down' },
       { text: 'logs · 跟踪日志', link: '/commands/logs' },
+      { text: 'ps · 运行状态', link: '/commands/ps' },
+      { text: 'check · 自检', link: '/commands/check' },
     ],
   },
   {

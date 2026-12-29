@@ -275,3 +275,52 @@ func TestValidateDeployLocalWithoutEnvFile(t *testing.T) {
 		t.Fatalf("env_file = %q, want empty", got.Local.EnvFile)
 	}
 }
+
+func TestValidateCheckDefaults(t *testing.T) {
+	var c ProjectConfig
+	got, err := c.ValidateCheck()
+	if err != nil {
+		t.Fatalf("ValidateCheck: %v", err)
+	}
+	if got.Smoke == nil || !*got.Smoke {
+		t.Error("smoke should default to true")
+	}
+	if got.Env != "production" || got.Port != 0 || got.Timeout != 20*time.Second {
+		t.Fatalf("unexpected defaults: %+v", got)
+	}
+	if len(got.Steps) != 0 {
+		t.Fatalf("steps should default to empty, got %v", got.Steps)
+	}
+}
+
+func TestValidateCheckTrimsStepsAndKeepsOverrides(t *testing.T) {
+	off := false
+	c := ProjectConfig{Project: ProjectSection{Check: CheckConfig{
+		Steps:   []string{"  bunx tsc --noEmit  ", "", "   ", "bun run css:build"},
+		Smoke:   &off,
+		Env:     "development",
+		Port:    3210,
+		Timeout: 5 * time.Second,
+	}}}
+	got, err := c.ValidateCheck()
+	if err != nil {
+		t.Fatalf("ValidateCheck: %v", err)
+	}
+	if len(got.Steps) != 2 || got.Steps[0] != "bunx tsc --noEmit" || got.Steps[1] != "bun run css:build" {
+		t.Fatalf("steps not trimmed: %v", got.Steps)
+	}
+	if *got.Smoke || got.Env != "development" || got.Port != 3210 || got.Timeout != 5*time.Second {
+		t.Fatalf("overrides lost: %+v", got)
+	}
+}
+
+func TestValidateCheckRejectsOutOfRange(t *testing.T) {
+	c := ProjectConfig{Project: ProjectSection{Check: CheckConfig{Port: 70000}}}
+	if _, err := c.ValidateCheck(); err == nil {
+		t.Error("port above 65535 should fail")
+	}
+	c = ProjectConfig{Project: ProjectSection{Check: CheckConfig{Timeout: -time.Second}}}
+	if _, err := c.ValidateCheck(); err == nil {
+		t.Error("negative timeout should fail")
+	}
+}

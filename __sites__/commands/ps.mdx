@@ -1,0 +1,85 @@
+---
+title: ps
+description: 查看后台服务的 pid 三态、运行时长、命令行与端口归属
+---
+
+# ps
+
+读取 `project.start.pid_file`（默认 `.run/server.pid`），报告服务的 pid 状态、运行时长、命令行，以及 `project.start.port` 的占用归属。不新增任何配置。
+
+别名：`st`
+
+## 语法
+
+```bash
+runbook ps [flags]
+runbook st --json
+runbook ps -p 3300
+```
+
+## 参数
+
+| 参数 | 短名 | 说明 |
+|------|------|------|
+| `--port <int>` | `-p` | 要探测的端口，默认取 `project.start.port` |
+| `--json` |  | 输出机器可读 JSON |
+
+全局参数：`-c/--cwd`、`-V/--verbose`。
+
+## pid 三态
+
+| pid 文件 | 进程 | 输出 | 退出码 |
+|----------|------|------|--------|
+| 不存在 | — | `no pid file (...): server not started` | 0 |
+| 存在且存活 | 是 | `pid N (running, up 12m38s)` | 0 |
+| 存在但进程已退出 | 否 | `pid N (stale: process gone, pid file left behind)` + 清理建议 | 0 |
+| 存在但内容非法 | — | 报错，指出文件路径 | 非零 |
+
+## 端口三态
+
+| 状态 | 判定 | 输出 |
+|------|------|------|
+| `listening` | 端口有监听且占用者是本 pid | `port 3210 listening (pid N)` |
+| `occupied` | 端口有监听但占用者是别的进程 | `port 3210 occupied by pid 77120 (node), not managed by runbook` |
+| `free` | 无监听 | `port 3210 free` |
+
+判定方式：先对 `127.0.0.1` / `[::1]` 做 connect 探测，再尝试绑定 `0.0.0.0`；占用者用 `lsof` 查询，Linux 上退到 `ss`。工具缺失时只报"被其他进程占用"，**不会误判为空闲**。
+
+## 输出示例
+
+```bash
+$ runbook ps
+pid 48213 (running, up 12m38s)
+  command  bun app/server.tsx
+  port     3210 listening (pid 48213)
+  log      .run/server.log
+```
+
+```bash
+$ runbook ps --json
+{
+  "state": "running",
+  "pid": 48213,
+  "pid_file": "/path/to/project/.run/server.pid",
+  "log_file": "/path/to/project/.run/server.log",
+  "port": 3210,
+  "port_state": "listening",
+  "port_pid": 48213,
+  "uptime": "12m38s",
+  "uptime_seconds": 758,
+  "command": "bun app/server.tsx"
+}
+```
+
+## 注意
+
+- 运行时长优先取 `ps` 的 `etime`，取不到时回落到 pid 文件 mtime。
+- 观测命令：stale 状态不会让退出码变红，脚本判活请解析 `--json` 的 `state`。
+- Windows 仅保证编译通过：pid 存活判定不可用，端口探测仍可用。
+
+## 相关
+
+- [start](/commands/start)
+- [down](/commands/down)
+- [logs](/commands/logs)
+- [命令总览](/commands)

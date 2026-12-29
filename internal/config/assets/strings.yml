@@ -56,6 +56,34 @@ commands:
       (.run/server.log by default) and keep following it using pure Go.
       Ctrl-C (SIGINT) or SIGTERM exits cleanly.
     lines: "Number of initial lines to print"
+  ps:
+    short: "Show the background server status and port ownership"
+    long: |
+      Read project.start.pid_file (.run/server.pid by default) and report one of three
+      states: running (pid alive), stale (pid file left behind) or none (never started).
+      The port from project.start.port is probed with a bind/dial check; when another
+      process holds it, the owner is printed via lsof (or ss) when available and the
+      port is never reported free just because the tool is missing.
+      --json prints the same data machine-readable for scripts and CI.
+    port: "Port to probe (default: project.start.port)"
+    json: "Print machine-readable JSON"
+  check:
+    short: "Run the project check steps and one isolated smoke test"
+    long: |
+      Read project.check from runbook.yml and run it in order. steps go through the
+      platform shell in the project root and stop the run at the first failure. smoke
+      starts the production entry once on a throwaway port with its own pid/log
+      (.run/check.pid / .run/check.log), waits for project.start.health_path to answer
+      and stops it again. It never touches project.start.pid_file, so a running dev or
+      background server is neither killed nor mistaken for the smoke instance.
+      project.check.port: 0 (the default) asks the kernel for a free port; set a fixed
+      port to exercise port-dependent code. --no-smoke runs only the steps.
+    no_smoke: "Run only project.check.steps, skip the smoke phase"
+    port: "Smoke port, 0 picks a free port (default: project.check.port)"
+    env: "NODE_ENV for the smoke process (default: project.check.env, production)"
+    timeout: "Smoke health check budget, e.g. 20s"
+    dry_run: "Print the steps and smoke plan without running anything"
+    dry_run_notice: "dry-run: no changes will be made"
   dev:
     short: "Run bun run dev in the foreground"
     long: |

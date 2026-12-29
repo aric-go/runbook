@@ -15,6 +15,16 @@ project:
     log_file: .run/server.log
     env_file: apps/server/.env.production   # 留空表示 --prod 时不校验
 
+  # `runbook check`：先顺序跑 steps（sh -c，失败即停），再起一次生产入口做 smoke，
+  # 探通 health_path 后停掉。smoke 用独立的 .run/check.pid 与 .run/check.log，
+  # 默认自动挑空闲端口，不会碰正在运行的 start 进程，也不会误杀它。
+  check:
+    steps: []                            # 例如 ["bunx tsc --noEmit", "bun run css:build"]
+    smoke: true                          # false = 只跑 steps
+    env: production                      # smoke 的 NODE_ENV；production 且配置了 env_file 时校验其存在
+    port: 0                              # 0 = 自动分配空闲端口；写死端口用于验证端口相关代码
+    timeout: 20s                         # smoke 健康检查预算
+
 deploy:
   mode: local                          # local | remote
   level: patch                         # patch | minor | major，可被位置参数覆盖

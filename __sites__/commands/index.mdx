@@ -5,7 +5,7 @@ description: runbook 全部命令、全局参数与使用示例
 
 # 命令参考
 
-`runbook` 提供 7 个命令：前 5 个在无配置时按 Bun workspace 约定覆盖版本递增、前台开发与后台服务生命周期，`runbook.yml` 的 `project:` 段可声明单包布局；`init` / `deploy` 按需读取项目根 `runbook.yml` 完成配置生成与发布。每个命令都有别名，并在根帮助的 `Available Commands` 中以 `[alias: ...]` 直接显示。
+`runbook` 提供 9 个命令：前 5 个在无配置时按 Bun workspace 约定覆盖版本递增、前台开发与后台服务生命周期，`runbook.yml` 的 `project:` 段可声明单包布局；`ps` / `check` 在此基础上做运行状态观测与本地自检；`init` / `deploy` 按需读取项目根 `runbook.yml` 完成配置生成与发布。每个命令都有别名，并在根帮助的 `Available Commands` 中以 `[alias: ...]` 直接显示。
 
 ## 全局参数
 
@@ -26,6 +26,8 @@ description: runbook 全部命令、全局参数与使用示例
 | [start](/commands/start) | `up` | 按 `project.start` 后台启动服务并轮询健康检查 |
 | [down](/commands/down) | `dw` | 停止后台服务，必要时 `SIGKILL` 兜底 |
 | [logs](/commands/logs) | `l` | 纯 Go 跟踪 `project.start.log_file` |
+| [ps](/commands/ps) | `st` | 报告 pid 三态、运行时长、命令行与端口归属 |
+| [check](/commands/check) | `ch` | 跑 `project.check.steps` 并起一次隔离的 smoke |
 
 ## 版本管理
 

@@ -2,7 +2,7 @@
 
 > Reusable Go CLI for project tasks, releases, and daemon lifecycle.
 
-单二进制的 Go CLI，用约定收敛跨项目重复的任务命令。`bump` / `dev` / `start` / `down` / `logs` 在没有配置时按 Bun workspace 约定零配置可用；项目根出现 `runbook.yml` 后，按其中的 `project:` / `deploy:` 段工作（随项目进 git，不读部署环境变量）。
+单二进制的 Go CLI，用约定收敛跨项目重复的任务命令。`bump` / `dev` / `start` / `down` / `logs` / `ps` 在没有配置时按 Bun workspace 约定零配置可用；项目根出现 `runbook.yml` 后，按其中的 `project:` / `deploy:` 段工作（随项目进 git，不读部署环境变量），`check` 的检查步骤也来自这里的 `project.check`。
 
 ## 安装
 
@@ -15,7 +15,7 @@ just macos-build
 
 ## 项目布局
 
-`dev` / `start` / `down` / `logs` / `deploy` 都从当前目录（或 `-c/--cwd`）向上定位项目根，再按布局决定入口与运行文件。两种布局：
+`dev` / `start` / `down` / `logs` / `ps` / `check` / `deploy` 都从当前目录（或 `-c/--cwd`）向上定位项目根，再按布局决定入口与运行文件。两种布局：
 
 | 布局 | 判定方式 | 默认入口 |
 | --- | --- | --- |
@@ -156,6 +156,64 @@ runbook logs -n 0       # 只跟踪新增内容
 | --- | --- |
 | `-n, --lines <int>` | 初始输出的行数，默认 `100`；`0` 表示不输出历史行 |
 
+## `ps`（别名 `st`）
+
+读 `project.start.pid_file`（默认 `.run/server.pid`）报告服务状态，不新增配置：
+
+- **pid 三态**：`none`（没启动过）/ `stale`（进程已退出但 pid 文件残留，附带 `runbook down` 清理建议）/ `running`（存活，附运行时长与命令行）。
+- **端口三态**：`listening`（占用者是本 pid）/ `occupied`（别的进程占着，用 `lsof`、Linux 退 `ss` 打占用者）/ `free`。探测先 connect `127.0.0.1` 与 `[::1]`，再试绑 `0.0.0.0`——macOS 上 `SO_REUSEADDR` 会让"绑定成功"并不等于端口空闲，只用 bind 判定会误报。
+- 运行时长优先取 `ps` 的 `etime`，取不到回落到 pid 文件 mtime；stale 不让退出码变红，脚本判活用 `--json`。
+
+```sh
+runbook ps                # 人类可读
+runbook st --json         # 机器可读
+runbook ps -p 3300        # 探测别的端口
+```
+
+| Flag | 说明 |
+| --- | --- |
+| `-p, --port <int>` | 要探测的端口，默认取 `project.start.port` |
+| `--json` | 输出机器可读 JSON（`state` / `port_state` 等） |
+
+## `check`（别名 `ch`）
+
+读 `runbook.yml` 的 `project.check`，先跑 `steps` 再做一次隔离的 smoke：
+
+- `steps` 在项目根通过 `sh -c` 顺序执行，stdout/stderr 直通，任一步非零退出立即中止并报告失败序号。
+- smoke 用 `.run/check.pid` / `.run/check.log` 起入口，**不碰 `project.start.pid_file`**；端口默认由内核分配（`port: 0`），因此 `just dev` 或后台服务正在运行时既不会被杀，也不会把自己的健康响应当成本次 smoke 通过。`proc.Start` 内建的健康轮询成功即通过，不需要额外 `curl`。
+- 收尾用 2s 宽限期优雅停止（`-V` 才显示强制 kill 的诊断），失败时打印 `.run/check.log` 尾部。
+
+```yaml
+project:
+  start:
+    entry: app/server.tsx
+    port: 3210
+    health_path: /api/health
+  check:
+    steps:                        # 顺序执行，失败即停
+      - bunx tsc --noEmit
+      - bun run css:build
+    smoke: true                   # false = 只跑 steps
+    env: production               # production 且配了 env_file 时校验其存在
+    port: 0                       # 0 = 自动挑空闲端口
+    timeout: 20s
+```
+
+```sh
+runbook check              # steps + smoke
+runbook ch --no-smoke      # 只跑 steps（等价原来的 just typecheck css-build）
+runbook check -n           # 只看计划
+runbook check -e development   # 本机没有 .env.production 时退让
+```
+
+| Flag | 说明 |
+| --- | --- |
+| `--no-smoke` | 只跑 `steps`，跳过 smoke |
+| `-p, --port <int>` | smoke 端口，`0` 表示自动分配（默认取 `project.check.port`） |
+| `-e, --env <name>` | smoke 的 `NODE_ENV`，默认取 `project.check.env` |
+| `-t, --timeout <dur>` | smoke 健康检查预算，默认取 `project.check.timeout`（`20s`） |
+| `-n, --dry-run` | 只打印步骤与 smoke 计划 |
+
 ## `init`（别名 `i`）
 
 从内嵌模板 `internal/config/assets/runbook.yml.tpl` 在项目根生成 `runbook.yml`；尚未识别出项目根时写入当前目录（方便单包项目第一次落地）：
@@ -165,7 +223,7 @@ runbook init          # 生成 runbook.yml；已存在时报错
 runbook i -f          # 覆盖已存在的文件
 ```
 
-生成文件按子命令分段：`project:`（`layout` / `dev` / `start`）与 `deploy:`（`mode` / `level` / `bump` / `build_script` / `version_file` / `local`，远端示例以注释给出），不含 `version` 字段；文件随项目进 git，只放非敏感配置，凭据留在被 gitignore 的 `.env.production`。
+生成文件按子命令分段：`project:`（`layout` / `dev` / `start` / `check`）与 `deploy:`（`mode` / `level` / `bump` / `build_script` / `version_file` / `local`，远端示例以注释给出），不含 `version` 字段；文件随项目进 git，只放非敏感配置，凭据留在被 gitignore 的 `.env.production`。
 
 | Flag | 说明 |
 | --- | --- |

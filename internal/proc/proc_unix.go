@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
+	"strconv"
+	"strings"
 	"syscall"
 )
 
@@ -88,3 +91,74 @@ func ChildExitCode(err error) int {
 	}
 	return 1
 }
+
+// Describe reports the uptime and command line of pid using ps(1). It is
+// best-effort: on failure the returned ProcessInfo has OK == false.
+func Describe(pid int) ProcessInfo {
+	out, err := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "etime=", "-o", "command=").Output()
+	if err != nil {
+		return ProcessInfo{}
+	}
+	line := strings.TrimSpace(string(out))
+	if line == "" {
+		return ProcessInfo{}
+	}
+	info := ProcessInfo{OK: true}
+	i := strings.IndexAny(line, " \t")
+	if i < 0 {
+		return info
+	}
+	info.Command = strings.TrimSpace(line[i:])
+	if up, err := ParseEtime(line[:i]); err == nil {
+		info.Uptime = up
+	}
+	return info
+}
+
+// PortOwner returns the PID and command name of the listener on port, using
+// lsof first and falling back to ss. ok is false when neither tool is present.
+func PortOwner(port int) (int, string, bool) {
+	if pid, name, ok := ownerFromLsof(port); ok {
+		return pid, name, true
+	}
+	return ownerFromSS(port)
+}
+
+func ownerFromLsof(port int) (int, string, bool) {
+	lsof, err := exec.LookPath("lsof")
+	if err != nil {
+		return 0, "", false
+	}
+	out, err := exec.Command(lsof, "-nP", fmt.Sprintf("-iTCP:%d", port), "-sTCP:LISTEN", "-Fpc").Output()
+	if err != nil {
+		return 0, "", false
+	}
+	return parseLsofFields(string(out))
+}
+
+func ownerFromSS(port int) (int, string, bool) {
+	ss, err := exec.LookPath("ss")
+	if err != nil {
+		return 0, "", false
+	}
+	out, err := exec.Command(ss, "-ltnp").Output()
+	if err != nil {
+		return 0, "", false
+	}
+	suffix := ":" + strconv.Itoa(port)
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 5 || !strings.HasSuffix(fields[3], suffix) {
+			continue
+		}
+		if m := ssPidRe.FindStringSubmatch(line); m != nil {
+			if pid, err := strconv.Atoi(m[1]); err == nil {
+				return pid, "", true
+			}
+		}
+	}
+	return 0, "", false
+}
+
+// ssPidRe extracts pid=NNN from ss -ltnp's users:(("name",pid=NNN,fd=K)) column.
+var ssPidRe = regexp.MustCompile(`pid=(\d+)`)

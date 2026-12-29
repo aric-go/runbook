@@ -40,6 +40,13 @@ func TerminateForce(pid int) error {
 	return errors.New("process control is not supported on Windows")
 }
 
+// Describe is best-effort on Windows and always unavailable: process detail
+// comes from ps(1), which does not exist here.
+func Describe(pid int) ProcessInfo { return ProcessInfo{} }
+
+// PortOwner is unavailable on Windows (no lsof / ss).
+func PortOwner(port int) (int, string, bool) { return 0, "", false }
+
 func ChildExitCode(err error) int {
 	var ee *exec.ExitError
 	if !errors.As(err, &ee) {

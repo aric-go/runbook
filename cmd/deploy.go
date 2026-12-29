@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -289,22 +288,8 @@ func (r *deployRunner) runScript(script string) error {
 		fmt.Fprintf(r.out, "  $ %s\n", script)
 		return nil
 	}
-	var name string
-	var args []string
-	if runtime.GOOS == "windows" {
-		name, args = "cmd", []string{"/C", script}
-	} else {
-		name, args = "sh", []string{"-c", script}
-	}
-	if r.verbose {
-		fmt.Fprintf(r.errOut, "[deploy] %s %s\n", name, strings.Join(args, " "))
-	}
-	c := exec.Command(name, args...)
-	c.Dir = r.root
-	c.Stdout = r.out
-	c.Stderr = r.errOut
-	if err := c.Run(); err != nil {
-		return fmt.Errorf("build script %q: %w", script, err)
+	if err := runShellScript(r.out, r.errOut, r.root, script, r.verbose); err != nil {
+		return fmt.Errorf("build script %w", err)
 	}
 	return nil
 }

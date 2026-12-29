@@ -60,6 +60,7 @@ type ProjectSection struct {
 	Layout string      `mapstructure:"layout"`
 	Dev    DevConfig   `mapstructure:"dev"`
 	Start  StartConfig `mapstructure:"start"`
+	Check  CheckConfig `mapstructure:"check"`
 }
 
 type DevConfig struct {
@@ -74,6 +75,46 @@ type StartConfig struct {
 	PidFile    string `mapstructure:"pid_file"`
 	LogFile    string `mapstructure:"log_file"`
 	EnvFile    string `mapstructure:"env_file"`
+}
+
+// CheckConfig mirrors the project.check section read by `runbook check`.
+type CheckConfig struct {
+	Steps   []string      `mapstructure:"steps"`
+	Smoke   *bool         `mapstructure:"smoke"`
+	Env     string        `mapstructure:"env"`
+	Port    int           `mapstructure:"port"`
+	Timeout time.Duration `mapstructure:"timeout"`
+}
+
+// ValidateCheck applies defaults to project.check and returns a config that is
+// safe to execute. steps run through the platform shell, so empty entries are
+// dropped rather than executed as no-ops.
+func (c ProjectConfig) ValidateCheck() (CheckConfig, error) {
+	cfg := c.Project.Check
+	steps := make([]string, 0, len(cfg.Steps))
+	for _, s := range cfg.Steps {
+		if s = strings.TrimSpace(s); s != "" {
+			steps = append(steps, s)
+		}
+	}
+	cfg.Steps = steps
+	if cfg.Smoke == nil {
+		enabled := true
+		cfg.Smoke = &enabled
+	}
+	if cfg.Env == "" {
+		cfg.Env = "production"
+	}
+	if cfg.Timeout == 0 {
+		cfg.Timeout = 20 * time.Second
+	}
+	if cfg.Port < 0 || cfg.Port > 65535 {
+		return cfg, fmt.Errorf("project.check.port must be between 0 (auto) and 65535")
+	}
+	if cfg.Timeout < 0 {
+		return cfg, fmt.Errorf("project.check.timeout must be positive")
+	}
+	return cfg, nil
 }
 
 // DeployConfig mirrors the deploy section. Local restarts the service on this

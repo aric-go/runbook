@@ -85,6 +85,12 @@ func Start(opts StartOptions) (int, error) {
 	logFile.Close()
 
 	pid := cmd.Process.Pid
+	// Reap the child when it exits. Without this, a command that starts and
+	// stops a server in the same process (`runbook check`) would see the child
+	// as a zombie, where kill(pid, 0) still succeeds, so Stop's grace period
+	// would always run out and fall through to SIGKILL. Detached daemons
+	// outlive this process; the goroutine simply ends with it.
+	go func() { _ = cmd.Wait() }()
 	if err := WritePID(opts.PidFile, pid); err != nil {
 		_ = killForce(pid)
 		_ = RemovePID(opts.PidFile)

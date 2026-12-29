@@ -9,7 +9,9 @@
       { "type": "custom-link", "label": "dev · 前台开发", "link": "/commands/dev" },
       { "type": "custom-link", "label": "start · 后台启动", "link": "/commands/start" },
       { "type": "custom-link", "label": "down · 停止服务", "link": "/commands/down" },
-      { "type": "custom-link", "label": "logs · 跟踪日志", "link": "/commands/logs" }
+      { "type": "custom-link", "label": "logs · 跟踪日志", "link": "/commands/logs" },
+      { "type": "custom-link", "label": "ps · 运行状态", "link": "/commands/ps" },
+      { "type": "custom-link", "label": "check · 自检", "link": "/commands/check" }
     ]
   },
   {
