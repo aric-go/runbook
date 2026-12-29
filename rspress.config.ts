@@ -1,4 +1,5 @@
 import * as path from 'node:path';
+import { defineConfig } from '@rspress/core';
 
 const BASE = process.env.DOC_BASE || '/runbook/';
 const SITE_ROOT = path.resolve(process.cwd(), '__sites__');
@@ -23,9 +24,7 @@ const commandGroups: CommandGroup[] = [
   },
 ];
 
-// Plain object export (no @rspress/core import) so the config works with a
-// globally installed Rspress as well as in CI without local node_modules.
-export default {
+export default defineConfig({
   root: SITE_ROOT,
   title: 'runbook',
   description: 'Reusable Go CLI for project tasks, releases, and daemon lifecycle.',
@@ -74,4 +73,4 @@ export default {
       },
     ],
   },
-};
+});

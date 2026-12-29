@@ -1,9 +1,5 @@
 name: Docs
 
-# Disabled by default.
-# To enable: move this file to .github/workflows/docs.yml,
-# then set Pages source to "GitHub Actions" in repository settings.
-
 on:
   push:
     branches: [main]
@@ -31,9 +27,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: pnpm
 
-      - name: Install Rspress globally
-        run: pnpm add -g @rspress/core@2.1.6
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
 
       - name: Build docs
         run: pnpm docs:build

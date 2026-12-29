@@ -13,7 +13,7 @@
 - Go：以 `go.mod` 为准（当前 `go 1.27.0`）
 - Cobra：命令结构；Viper：读取内嵌文案
 - just：任务运行器（见 `justfile`，用 `just --list` 查看全部任务）
-- Node 仅用于 husky / release-it 和文档脚本；**不要往仓库加本地 npm 依赖**
+- Node 用于文档站与 release-it；文档站依赖（`@rspress/core`、`@types/node`、`react`、`react-dom`）以 `devDependencies` 声明在根目录 `package.json`，由 `pnpm-lock.yaml` 锁定，本地与 GitHub Actions 均执行 `pnpm install`
 
 ## 开发命令
 
@@ -79,7 +79,7 @@ docs/requirements/              需求与实施计划（NNN-标题.md）
 
 **配置**：`//go:embed assets/strings.yml` 把文案编译进二进制，`InitConfig()` 用 `viper.ReadConfig(f)` 从 embed.FS 读取。当前没有外部配置文件；用户级配置若需要，约定位置为 `~/.config/<cli_name>/config.yml`。
 
-**文档站**：Rspress 2 多页文档（参考 `aric-go/gfl`），结构为 `__sites__/index.mdx`（介绍）、`quick-start.mdx`、`commands/*.mdx`、`faq.mdx`、`_meta.json` 与 `styles/custom.css`；导航与侧边栏集中在根目录 `rspress.config.ts`，用纯对象导出（不 import `@rspress/core`），以兼容全局安装的 Rspress 与无本地 node_modules 的 CI。`--base /runbook/` 已写进 package.json 脚本。发布工作流默认放在 `.github/disabled/docs.yml`，需要时自行移到 `.github/workflows/` 并把 Pages source 设为 GitHub Actions。
+**文档站**：Rspress 2 多页文档（参考 `aric-go/gfl`），结构为 `__sites__/index.mdx`（介绍）、`quick-start.mdx`、`commands/*.mdx`、`faq.mdx`、`_meta.json` 与 `styles/custom.css`；导航与侧边栏集中在根目录 `rspress.config.ts`（`defineConfig` 来自本地 `@rspress/core`）。依赖由 `package.json` / `pnpm-lock.yaml` 管理，本地先 `pnpm install` 再运行 `pnpm docs:dev` / `docs:build` / `docs:preview`；`--base /runbook/` 已写进 package.json 脚本。发布工作流为 `.github/workflows/docs.yml`（`pnpm install --frozen-lockfile` → `pnpm docs:build` → Pages），Pages source 设为 GitHub Actions。
 
 ## 新增命令
 

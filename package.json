@@ -10,5 +10,11 @@
     "docs:dev": "rspress dev --base /runbook/",
     "docs:build": "rspress build --base /runbook/",
     "docs:preview": "rspress preview --base /runbook/"
+  },
+  "devDependencies": {
+    "@rspress/core": "^2.2.0",
+    "@types/node": "^26.6.12",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   }
 }
