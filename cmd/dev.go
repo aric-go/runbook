@@ -3,7 +3,6 @@ package cmd
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"os/signal"
 	"syscall"
 	"time"
@@ -11,6 +10,7 @@ import (
 	"runbook/internal/config"
 	"runbook/internal/proc"
 	"runbook/internal/project"
+	"runbook/internal/shell"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -34,14 +34,20 @@ func newDevCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			bun, err := exec.LookPath("bun")
+			// A project without runbook.yml falls back to the zero-config
+			// default; a project with one must say what to run.
+			command := config.DefaultDevRun
+			cfg, ok, err := config.LoadProjectOptional(root)
 			if err != nil {
-				return fmt.Errorf("bun not found in PATH: %w", err)
+				return err
+			}
+			if ok {
+				if command, err = cfg.DevRun(); err != nil {
+					return err
+				}
 			}
 
-			script := layout.DevScript
-			child := exec.Command(bun, "run", script)
-			child.Dir = root
+			child := shell.Cmd(root, command)
 			child.Env = os.Environ()
 			child.Stdin = cmd.InOrStdin()
 			child.Stdout = cmd.OutOrStdout()
@@ -50,12 +56,12 @@ func newDevCmd() *cobra.Command {
 				return err
 			}
 			if err := child.Start(); err != nil {
-				return fmt.Errorf("start bun run %s: %w", script, err)
+				return fmt.Errorf("start %q: %w", command, err)
 			}
 			pid := child.Process.Pid
 			verbose, _ := cmd.Flags().GetBool("verbose")
 			if verbose {
-				fmt.Fprintf(cmd.ErrOrStderr(), "[dev] pid %d, dir %s, script %s (%s layout)\n", pid, root, script, layout.Kind)
+				fmt.Fprintf(cmd.ErrOrStderr(), "[dev] pid %d, dir %s, command %s (%s layout)\n", pid, root, command, layout.Kind)
 			}
 
 			sigCh := make(chan os.Signal, 2)

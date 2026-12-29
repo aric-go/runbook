@@ -14,6 +14,7 @@ import (
 	"runbook/internal/config"
 	"runbook/internal/proc"
 	"runbook/internal/project"
+	"runbook/internal/shell"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -49,15 +50,15 @@ func newCheckCmd() *cobra.Command {
 				return err
 			}
 			if !cmd.Flags().Changed("port") {
-				port = cfg.Port
+				port = cfg.Smoke.Port
 			}
 			if !cmd.Flags().Changed("env") {
-				env = cfg.Env
+				env = cfg.Smoke.Env
 			}
 			if !cmd.Flags().Changed("timeout") {
-				timeout = cfg.Timeout
+				timeout = cfg.Smoke.Timeout
 			}
-			smoke := cfg.Smoke == nil || *cfg.Smoke
+			smoke := *cfg.Smoke.Enabled
 			if noSmoke {
 				smoke = false
 			}
@@ -78,8 +79,8 @@ func newCheckCmd() *cobra.Command {
 
 			if dryRun {
 				fmt.Fprintln(out, viper.GetString("commands.check.dry_run_notice"))
-				for i, step := range cfg.Steps {
-					fmt.Fprintf(out, "  [dry-run] ▸ %d/%d %s\n", i+1, len(cfg.Steps), step)
+				for i, command := range cfg.Run {
+					fmt.Fprintf(out, "  [dry-run] ▸ %d/%d %s\n", i+1, len(cfg.Run), command)
 				}
 				if !smoke {
 					fmt.Fprintln(out, "  [dry-run] ▸ smoke: skipped")
@@ -95,20 +96,20 @@ func newCheckCmd() *cobra.Command {
 			}
 
 			began := time.Now()
-			for i, step := range cfg.Steps {
-				fmt.Fprintf(out, "▸ %d/%d %s\n", i+1, len(cfg.Steps), step)
-				if err := runShellScript(out, errOut, root, step, verbose); err != nil {
-					return fmt.Errorf("check failed at step %d/%d: %w", i+1, len(cfg.Steps), err)
+			for i, command := range cfg.Run {
+				fmt.Fprintf(out, "▸ %d/%d %s\n", i+1, len(cfg.Run), command)
+				if err := shell.Run(out, errOut, root, command, verbose); err != nil {
+					return fmt.Errorf("check failed at %d/%d: %w", i+1, len(cfg.Run), err)
 				}
 			}
 
-			summary := fmt.Sprintf("%d steps, smoke skipped", len(cfg.Steps))
+			summary := fmt.Sprintf("%d commands, smoke skipped", len(cfg.Run))
 			if smoke {
 				usedPort, err := plan.run()
 				if err != nil {
 					return fmt.Errorf("check failed at smoke: %w", err)
 				}
-				summary = fmt.Sprintf("%d steps, smoke ok on :%d", len(cfg.Steps), usedPort)
+				summary = fmt.Sprintf("%d commands, smoke ok on :%d", len(cfg.Run), usedPort)
 			}
 			fmt.Fprintf(out, "✓ check complete in %s (%s)\n", time.Since(began).Round(time.Millisecond), summary)
 			return nil

@@ -51,7 +51,7 @@ runbook dev
 runbook d
 ```
 
-命令从当前目录向上定位项目根，前台执行 `project.dev.script` 指定的脚本（缺省 `dev`，workspace 项目通常是 `bun run --parallel` 同时拉起前后端）。按 `Ctrl-C` 时信号会转发到整个子进程组，前后端一起退出，退出码原样透传。详见 [dev](/commands/dev)。
+命令从当前目录向上定位项目根，前台执行 `project.dev.run`（项目没有 `runbook.yml` 时用内建默认 `bun run dev`，workspace 项目通常在 `run` 里写 `bun run --parallel` 之类的组合命令同时拉起前后端）。按 `Ctrl-C` 时信号会转发到整个子进程组，前后端一起退出，退出码原样透传。详见 [dev](/commands/dev)。
 
 ## 4. 后台启动服务
 
@@ -86,7 +86,7 @@ runbook dw -g 2s          # 延长宽限期
 ```bash
 runbook init                     # 生成 runbook.yml，按需编辑
 runbook deploy -n                # 预演计划，不修改文件与远端
-runbook deploy                   # 版本递增 + 执行 build_script + 本机生产验证
+runbook deploy                   # 版本递增 + 执行 deploy.run + 本机生产验证
 runbook dp web minor             # 位置参数覆盖目标与版本级别
 ```
 
@@ -105,5 +105,5 @@ runbook dp web minor             # 位置参数覆盖目标与版本级别
 
 - `bump` 找不到 `version`：会自动在 `name` 之后插入 `"version": "0.0.0"` 再递增；若报 JSON 错误则检查文件语法
 - 服务命令提示 `project root not found`：当前目录向上需是 workspace 布局（`package.json` + `apps/web/package.json` + `apps/server/`），或含 `runbook.yml` 且声明 `project.layout: single` 的目录
-- `deploy` 提示 `missing runbook.yml`：先运行 `runbook init` 生成配置；构建命令在 `deploy.build_script` 中按需修改
+- `deploy` 提示 `missing runbook.yml`：先运行 `runbook init` 生成配置；本地预检命令在 `deploy.run` 中按需修改；字段名写错会直接报 unknown keys，不做静默忽略
 - 更多排查见[常见问题](/faq)

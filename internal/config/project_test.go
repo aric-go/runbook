@@ -10,6 +10,8 @@ import (
 	"runbook/internal/project"
 )
 
+func boolPtr(v bool) *bool { return &v }
+
 func TestInitTemplateIsValidLocalConfig(t *testing.T) {
 	tpl, err := InitTemplate()
 	if err != nil {
@@ -43,39 +45,99 @@ func TestInitTemplateIsValidLocalConfig(t *testing.T) {
 	if got.Local.APIPort != 3300 || got.Local.HealthTimeout != 10*time.Second {
 		t.Fatalf("unexpected local defaults: %+v", got.Local)
 	}
-	if got.BuildScript != "bun run build:prod" {
-		t.Fatalf("unexpected build_script: %q", got.BuildScript)
+	if len(got.Run) != 0 {
+		t.Fatalf("template deploy.run should be empty, got %v", got.Run)
+	}
+	if cmd, err := cfg.DevRun(); err != nil || cmd != "bun run dev" {
+		t.Fatalf("DevRun = %q, %v", cmd, err)
+	}
+	check, err := cfg.ValidateCheck()
+	if err != nil {
+		t.Fatalf("ValidateCheck: %v", err)
+	}
+	if check.Smoke == nil || check.Smoke.Enabled == nil || !*check.Smoke.Enabled {
+		t.Fatalf("template smoke should be enabled: %+v", check.Smoke)
 	}
 }
 
-func TestLoadProjectCustomBuildScript(t *testing.T) {
+func TestLoadProjectRunAcceptsStringAndList(t *testing.T) {
 	dir := t.TempDir()
-	yml := `deploy:
+	yml := `project:
+  dev:
+    run: bun run dev
+  check:
+    run:
+      - bunx tsc --noEmit
+      - bun run css:build
+    smoke:
+      enabled: false
+deploy:
   mode: local
-  build_script: pnpm build && pnpm build:server
-  local:
-    env_file: apps/server/.env.production
+  bump: false
+  run: pnpm build && pnpm build:server
 `
 	if err := os.WriteFile(filepath.Join(dir, ProjectFileName), []byte(yml), 0644); err != nil {
-		t.Fatal(err)
-	}
-	env := filepath.Join(dir, "apps/server/.env.production")
-	if err := os.MkdirAll(filepath.Dir(env), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(env, []byte("NODE_ENV=production\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	loaded, err := LoadProject(dir)
 	if err != nil {
 		t.Fatalf("LoadProject: %v", err)
 	}
-	got, err := loaded.ValidateDeploy(dir, project.DefaultLayout())
+	if cmd, err := loaded.DevRun(); err != nil || cmd != "bun run dev" {
+		t.Fatalf("DevRun = %q, %v", cmd, err)
+	}
+	check, err := loaded.ValidateCheck()
+	if err != nil {
+		t.Fatalf("ValidateCheck: %v", err)
+	}
+	if len(check.Run) != 2 || check.Run[1] != "bun run css:build" {
+		t.Fatalf("check.run = %v", check.Run)
+	}
+	got, err := loaded.ValidateDeploy(dir, project.DefaultSingleLayout())
 	if err != nil {
 		t.Fatalf("ValidateDeploy: %v", err)
 	}
-	if got.BuildScript != "pnpm build && pnpm build:server" {
-		t.Fatalf("unexpected build_script: %q", got.BuildScript)
+	if len(got.Run) != 1 || got.Run[0] != "pnpm build && pnpm build:server" {
+		t.Fatalf("deploy.run = %v (a single string must stay one command)", got.Run)
+	}
+	if got.Bump == nil || *got.Bump {
+		t.Fatalf("bump should stay false: %+v", got.Bump)
+	}
+}
+
+func TestLoadProjectRejectsUnknownKeys(t *testing.T) {
+	dir := t.TempDir()
+	yml := `project:
+  dev:
+    script: dev
+`
+	if err := os.WriteFile(filepath.Join(dir, ProjectFileName), []byte(yml), 0644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := LoadProject(dir)
+	if err == nil {
+		t.Fatal("unknown key must fail")
+	}
+	if !strings.Contains(err.Error(), "unknown keys") || !strings.Contains(err.Error(), "project.dev.script") {
+		t.Fatalf("error should name the unknown key, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "renamed to project.dev.run") {
+		t.Fatalf("error should point at the new name, got %v", err)
+	}
+}
+
+func TestLoadProjectRejectsWrongValueShape(t *testing.T) {
+	dir := t.TempDir()
+	yml := `project:
+  check:
+    run:
+      - 42
+`
+	if err := os.WriteFile(filepath.Join(dir, ProjectFileName), []byte(yml), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadProject(dir); err == nil {
+		t.Fatal("a non-string command must fail instead of being coerced")
 	}
 }
 
@@ -83,6 +145,24 @@ func TestLoadProjectMissingFile(t *testing.T) {
 	_, err := LoadProject(t.TempDir())
 	if err == nil || !strings.Contains(err.Error(), "runbook init") {
 		t.Fatalf("want missing config hint, got %v", err)
+	}
+	if _, ok, err := LoadProjectOptional(t.TempDir()); err != nil || ok {
+		t.Fatalf("LoadProjectOptional on a missing file = ok %v, err %v", ok, err)
+	}
+}
+
+func TestDevRunRules(t *testing.T) {
+	var empty ProjectConfig
+	if _, err := empty.DevRun(); err == nil || !strings.Contains(err.Error(), "project.dev.run") {
+		t.Fatalf("missing dev.run should fail, got %v", err)
+	}
+	two := ProjectConfig{Project: ProjectSection{Dev: DevConfig{Run: Commands{"a", "b"}}}}
+	if _, err := two.DevRun(); err == nil || !strings.Contains(err.Error(), "exactly one") {
+		t.Fatalf("two dev commands should fail, got %v", err)
+	}
+	list := ProjectConfig{Project: ProjectSection{Dev: DevConfig{Run: Commands{"bun run dev"}}}}
+	if cmd, err := list.DevRun(); err != nil || cmd != "bun run dev" {
+		t.Fatalf("DevRun = %q, %v", cmd, err)
 	}
 }
 
@@ -104,24 +184,26 @@ func TestValidateDeployMatrix(t *testing.T) {
 		cfg     ProjectConfig
 		wantErr string
 	}{
-		{"local defaults", ProjectConfig{Deploy: DeployConfig{Mode: "local", Local: LocalConfig{EnvFile: "apps/server/.env.production"}}}, ""},
-		{"bad mode", ProjectConfig{Deploy: DeployConfig{Mode: "staging"}}, "deploy.mode"},
-		{"bad level", ProjectConfig{Deploy: DeployConfig{Mode: "local", Level: "preview"}}, "deploy.level"},
-		{"local missing env", ProjectConfig{Deploy: DeployConfig{Mode: "local", Local: LocalConfig{EnvFile: "missing/.env.production"}}}, "deploy.local.env_file"},
-		{"remote ok", ProjectConfig{Deploy: DeployConfig{Mode: "remote", Remote: validRemote}}, ""},
-		{"remote missing app_dir", ProjectConfig{Deploy: DeployConfig{Mode: "remote", Remote: RemoteConfig{
+		{"local defaults", ProjectConfig{Deploy: DeployConfig{Mode: "local", Bump: boolPtr(true), Local: LocalConfig{EnvFile: "apps/server/.env.production"}}}, ""},
+		{"missing bump", ProjectConfig{Deploy: DeployConfig{Mode: "local"}}, "deploy.bump must be set"},
+		{"bad mode", ProjectConfig{Deploy: DeployConfig{Mode: "staging", Bump: boolPtr(true)}}, "deploy.mode"},
+		{"bad level", ProjectConfig{Deploy: DeployConfig{Mode: "local", Level: "preview", Bump: boolPtr(true)}}, "deploy.level"},
+		{"empty command", ProjectConfig{Deploy: DeployConfig{Mode: "local", Bump: boolPtr(true), Run: Commands{"  "}}}, "deploy.run[1] is empty"},
+		{"local missing env", ProjectConfig{Deploy: DeployConfig{Mode: "local", Bump: boolPtr(true), Local: LocalConfig{EnvFile: "missing/.env.production"}}}, "deploy.local.env_file"},
+		{"remote ok", ProjectConfig{Deploy: DeployConfig{Mode: "remote", Bump: boolPtr(true), Remote: validRemote}}, ""},
+		{"remote missing app_dir", ProjectConfig{Deploy: DeployConfig{Mode: "remote", Bump: boolPtr(true), Remote: RemoteConfig{
 			Host: "prod", Service: "app-api", HealthTimeout: 5 * time.Second,
 		}}}, "deploy.remote.app_dir"},
-		{"remote missing service", ProjectConfig{Deploy: DeployConfig{Mode: "remote", Remote: RemoteConfig{
+		{"remote missing service", ProjectConfig{Deploy: DeployConfig{Mode: "remote", Bump: boolPtr(true), Remote: RemoteConfig{
 			Host: "prod", AppDir: "/srv/app", HealthTimeout: 5 * time.Second,
 		}}}, "deploy.remote.service"},
-		{"remote unsafe host", ProjectConfig{Deploy: DeployConfig{Mode: "remote", Remote: RemoteConfig{
+		{"remote unsafe host", ProjectConfig{Deploy: DeployConfig{Mode: "remote", Bump: boolPtr(true), Remote: RemoteConfig{
 			Host: "prod; rm -rf /", AppDir: "/srv/app", Service: "app-api",
 		}}}, "unsafe characters"},
-		{"remote unsafe branch", ProjectConfig{Deploy: DeployConfig{Mode: "remote", Remote: RemoteConfig{
+		{"remote unsafe branch", ProjectConfig{Deploy: DeployConfig{Mode: "remote", Bump: boolPtr(true), Remote: RemoteConfig{
 			Host: "prod", AppDir: "/srv/app", Service: "app-api", Branch: "main; rm -rf /",
 		}}}, "unsafe characters"},
-		{"remote health path", ProjectConfig{Deploy: DeployConfig{Mode: "remote", Remote: RemoteConfig{
+		{"remote health path", ProjectConfig{Deploy: DeployConfig{Mode: "remote", Bump: boolPtr(true), Remote: RemoteConfig{
 			Host: "prod", AppDir: "/srv/app", Service: "app-api", HealthPath: "health",
 		}}}, "must start with"},
 	}
@@ -157,7 +239,7 @@ func TestProjectLayoutOverrides(t *testing.T) {
 	yml := `project:
   layout: single
   dev:
-    script: serve
+    run: bun run serve
   start:
     dir: .
     entry: app/server.tsx
@@ -178,7 +260,7 @@ func TestProjectLayoutOverrides(t *testing.T) {
 	if l.Kind != project.LayoutSingle {
 		t.Fatalf("kind = %q", l.Kind)
 	}
-	if l.DevScript != "serve" || l.Entry != "app/server.tsx" || l.Port != 3210 {
+	if l.Entry != "app/server.tsx" || l.Port != 3210 {
 		t.Fatalf("unexpected layout: %+v", l)
 	}
 	if l.HealthPath != "/api/health" {
@@ -186,6 +268,9 @@ func TestProjectLayoutOverrides(t *testing.T) {
 	}
 	if l.PidFile != "tmp/server.pid" || l.LogFile != "tmp/server.log" || l.EnvFile != ".env.production" {
 		t.Fatalf("runtime paths not overridden: %+v", l)
+	}
+	if cmd, err := cfg.DevRun(); err != nil || cmd != "bun run serve" {
+		t.Fatalf("DevRun = %q, %v", cmd, err)
 	}
 }
 
@@ -201,12 +286,13 @@ func TestValidateDeploySingleLayout(t *testing.T) {
     health_path: /api/health
 deploy:
   mode: remote
+  bump: true
   remote:
     host: aly1
     app_dir: /srv/app
     service: app
     db_file: /var/lib/app/app.sqlite3
-    migrate_script: bun db/migrate.ts
+    migrate: bun db/migrate.ts
 `
 	if err := os.WriteFile(filepath.Join(root, ProjectFileName), []byte(yml), 0644); err != nil {
 		t.Fatal(err)
@@ -224,7 +310,7 @@ deploy:
 		t.Fatalf("version_file = %q", got.VersionFile)
 	}
 	if got.Bump == nil || !*got.Bump {
-		t.Fatal("bump should default to true")
+		t.Fatal("bump should stay true")
 	}
 	if got.Remote.Branch != "" {
 		t.Fatalf("branch must default to the local branch at runtime: %q", got.Remote.Branch)
@@ -235,38 +321,15 @@ deploy:
 	if got.Remote.APIPort != 3210 || got.Remote.HealthPath != "/api/health" {
 		t.Fatalf("layout defaults not inherited: %+v", got.Remote)
 	}
-}
-
-func TestDeprecatedDeployKeys(t *testing.T) {
-	root := t.TempDir()
-	yml := `deploy:
-  mode: remote
-  target: api
-  remote:
-    host: aly1
-    app_dir: /srv/app
-    service: app
-    src: .
-    rsync_delete: true
-`
-	if err := os.WriteFile(filepath.Join(root, ProjectFileName), []byte(yml), 0644); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := LoadProject(root)
-	if err != nil {
-		t.Fatalf("LoadProject: %v", err)
-	}
-	got := cfg.DeprecatedDeployKeys()
-	want := []string{"deploy.target", "deploy.remote.src", "deploy.remote.rsync_delete"}
-	if strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Fatalf("deprecated keys = %v, want %v", got, want)
+	if len(got.Remote.Migrate) != 1 || got.Remote.Migrate[0] != "bun db/migrate.ts" {
+		t.Fatalf("migrate = %v", got.Remote.Migrate)
 	}
 }
 
 func TestValidateDeployLocalWithoutEnvFile(t *testing.T) {
 	root := t.TempDir()
 	cfg := ProjectConfig{Project: ProjectSection{Layout: project.LayoutSingle},
-		Deploy: DeployConfig{Mode: "local"}}
+		Deploy: DeployConfig{Mode: "local", Bump: boolPtr(true)}}
 	got, err := cfg.ValidateDeploy(root, cfg.Layout())
 	if err != nil {
 		t.Fatalf("single layout must not require an env file: %v", err)
@@ -276,51 +339,68 @@ func TestValidateDeployLocalWithoutEnvFile(t *testing.T) {
 	}
 }
 
-func TestValidateCheckDefaults(t *testing.T) {
+func TestValidateCheckRequiresSection(t *testing.T) {
 	var c ProjectConfig
+	if _, err := c.ValidateCheck(); err == nil || !strings.Contains(err.Error(), "project.check is missing") {
+		t.Fatalf("missing section should fail, got %v", err)
+	}
+	noSmoke := ProjectConfig{Project: ProjectSection{Check: &CheckConfig{}}}
+	if _, err := noSmoke.ValidateCheck(); err == nil || !strings.Contains(err.Error(), "project.check.smoke must be set") {
+		t.Fatalf("missing smoke should fail, got %v", err)
+	}
+	noEnabled := ProjectConfig{Project: ProjectSection{Check: &CheckConfig{Smoke: &SmokeConfig{}}}}
+	if _, err := noEnabled.ValidateCheck(); err == nil || !strings.Contains(err.Error(), "smoke.enabled must be set") {
+		t.Fatalf("missing smoke.enabled should fail, got %v", err)
+	}
+}
+
+func TestValidateCheckDefaults(t *testing.T) {
+	c := ProjectConfig{Project: ProjectSection{Check: &CheckConfig{Smoke: &SmokeConfig{Enabled: boolPtr(true)}}}}
 	got, err := c.ValidateCheck()
 	if err != nil {
 		t.Fatalf("ValidateCheck: %v", err)
 	}
-	if got.Smoke == nil || !*got.Smoke {
-		t.Error("smoke should default to true")
+	if got.Smoke.Env != "production" || got.Smoke.Port != 0 || got.Smoke.Timeout != 20*time.Second {
+		t.Fatalf("unexpected defaults: %+v", got.Smoke)
 	}
-	if got.Env != "production" || got.Port != 0 || got.Timeout != 20*time.Second {
-		t.Fatalf("unexpected defaults: %+v", got)
-	}
-	if len(got.Steps) != 0 {
-		t.Fatalf("steps should default to empty, got %v", got.Steps)
+	if len(got.Run) != 0 {
+		t.Fatalf("run should default to empty, got %v", got.Run)
 	}
 }
 
-func TestValidateCheckTrimsStepsAndKeepsOverrides(t *testing.T) {
-	off := false
-	c := ProjectConfig{Project: ProjectSection{Check: CheckConfig{
-		Steps:   []string{"  bunx tsc --noEmit  ", "", "   ", "bun run css:build"},
-		Smoke:   &off,
-		Env:     "development",
-		Port:    3210,
-		Timeout: 5 * time.Second,
+func TestValidateCheckKeepsOverrides(t *testing.T) {
+	c := ProjectConfig{Project: ProjectSection{Check: &CheckConfig{
+		Run: Commands{"  bunx tsc --noEmit  ", "bun run css:build"},
+		Smoke: &SmokeConfig{
+			Enabled: boolPtr(false),
+			Env:     "development",
+			Port:    3210,
+			Timeout: 5 * time.Second,
+		},
 	}}}
 	got, err := c.ValidateCheck()
 	if err != nil {
 		t.Fatalf("ValidateCheck: %v", err)
 	}
-	if len(got.Steps) != 2 || got.Steps[0] != "bunx tsc --noEmit" || got.Steps[1] != "bun run css:build" {
-		t.Fatalf("steps not trimmed: %v", got.Steps)
+	if len(got.Run) != 2 || got.Run[0] != "bunx tsc --noEmit" || got.Run[1] != "bun run css:build" {
+		t.Fatalf("run not trimmed: %v", got.Run)
 	}
-	if *got.Smoke || got.Env != "development" || got.Port != 3210 || got.Timeout != 5*time.Second {
-		t.Fatalf("overrides lost: %+v", got)
+	if *got.Smoke.Enabled || got.Smoke.Env != "development" || got.Smoke.Port != 3210 || got.Smoke.Timeout != 5*time.Second {
+		t.Fatalf("overrides lost: %+v", got.Smoke)
 	}
 }
 
 func TestValidateCheckRejectsOutOfRange(t *testing.T) {
-	c := ProjectConfig{Project: ProjectSection{Check: CheckConfig{Port: 70000}}}
+	c := ProjectConfig{Project: ProjectSection{Check: &CheckConfig{Smoke: &SmokeConfig{Enabled: boolPtr(true), Port: 70000}}}}
 	if _, err := c.ValidateCheck(); err == nil {
 		t.Error("port above 65535 should fail")
 	}
-	c = ProjectConfig{Project: ProjectSection{Check: CheckConfig{Timeout: -time.Second}}}
+	c = ProjectConfig{Project: ProjectSection{Check: &CheckConfig{Smoke: &SmokeConfig{Enabled: boolPtr(true), Timeout: -time.Second}}}}
 	if _, err := c.ValidateCheck(); err == nil {
 		t.Error("negative timeout should fail")
+	}
+	c = ProjectConfig{Project: ProjectSection{Check: &CheckConfig{Run: Commands{"ok", ""}, Smoke: &SmokeConfig{Enabled: boolPtr(true)}}}}
+	if _, err := c.ValidateCheck(); err == nil || !strings.Contains(err.Error(), "project.check.run[2] is empty") {
+		t.Errorf("empty command should fail, got %v", err)
 	}
 }

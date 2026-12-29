@@ -30,7 +30,9 @@ runbook i -f
 2. 检查 `<root>/runbook.yml`：已存在且未指定 `-f/--force` 时报错退出，不修改文件。
 3. 将内嵌模板原样写入 `<root>/runbook.yml`，stdout 输出生成路径。
 
-模板提供 `project:` 段（`layout`、`dev.script`、`start.*`）与 `deploy:` 段的本机最小配置（`mode: local`、`target: all`、`level: patch`、`bump`、`build_script`、`version_file`、`web_dist`、`local` 段），远端示例（含 `src` / `excludes` / `db_file` / `migrate_script`）以注释给出；文件不含 `version` 字段。单包项目把 `project.layout` 改成 `single`、`start.dir` 改成 `.`、`start.entry` 指向真实入口即可。构建脚本由用户按项目实际命令修改，留空则 `deploy` 跳过构建。
+模板提供 `project:` 段（`layout`、`dev.run`、`start.*`、`check.run` + `check.smoke`）与 `deploy:` 段的本机最小配置（`mode: local`、`level: patch`、`bump`、`run`、`version_file`、`local` 段），远端示例（含 `host` / `app_dir` / `service` / `run` / `db_file` / `migrate`）以注释给出；文件不含 `version` 字段。
+
+模板开头的注释写明了配置的唯一约定：凡是要执行命令的地方字段名都是 `run`，值是命令或命令列表，原样交给平台 shell；没有裸词解析、没有兼容层、未知字段报错。单包项目把 `project.layout` 改成 `single`、`start.dir` 改成 `.`、`start.entry` 指向真实入口即可；本地预检命令按项目实际情况填进 `deploy.run`，`[]` 表示跳过。
 
 ## 使用示例
 

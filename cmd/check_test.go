@@ -41,21 +41,22 @@ func runCommand(t *testing.T, args ...string) (string, error) {
 	return buf.String(), err
 }
 
-const checkStepsYml = `project:
+const checkRunYml = `project:
   layout: single
   start:
     entry: app/server.tsx
     port: 3210
     health_path: /api/health
   check:
-    steps:
+    run:
       - "echo step-one-ok"
       - "true"
-    smoke: false
+    smoke:
+      enabled: false
 `
 
-func TestCheckRunsSteps(t *testing.T) {
-	root := testProject(t, checkStepsYml)
+func TestCheckRunsCommands(t *testing.T) {
+	root := testProject(t, checkRunYml)
 	out, err := runCommand(t, "-c", root, "check")
 	if err != nil {
 		t.Fatalf("check: %v\n%s", err, out)
@@ -68,26 +69,26 @@ func TestCheckRunsSteps(t *testing.T) {
 	}
 }
 
-func TestCheckStepFailureStops(t *testing.T) {
-	yml := strings.Replace(checkStepsYml, `- "true"`, `- "exit 3"`, 1)
+func TestCheckCommandFailureStops(t *testing.T) {
+	yml := strings.Replace(checkRunYml, `- "true"`, `- "exit 3"`, 1)
 	root := testProject(t, yml)
 	out, err := runCommand(t, "-c", root, "check")
 	if err == nil {
 		t.Fatalf("check should fail when a step exits non-zero:\n%s", out)
 	}
-	if !strings.Contains(err.Error(), "step 2/2") {
-		t.Errorf("error should name the failing step, got: %v", err)
+	if !strings.Contains(err.Error(), "2/2") {
+		t.Errorf("error should name the failing command, got: %v", err)
 	}
 }
 
 func TestCheckDryRunDoesNotExecute(t *testing.T) {
-	root := testProject(t, checkStepsYml)
+	root := testProject(t, checkRunYml)
 	out, err := runCommand(t, "-c", root, "check", "-n")
 	if err != nil {
 		t.Fatalf("check -n: %v\n%s", err, out)
 	}
 	if strings.Contains(out, "check complete") || strings.Contains(out, "\n▸ ") {
-		t.Errorf("dry-run must not execute steps:\n%s", out)
+		t.Errorf("dry-run must not execute commands:\n%s", out)
 	}
 	if !strings.Contains(out, "[dry-run]") || !strings.Contains(out, "smoke: skipped") {
 		t.Errorf("dry-run plan missing:\n%s", out)
@@ -95,7 +96,7 @@ func TestCheckDryRunDoesNotExecute(t *testing.T) {
 }
 
 func TestPsNoneAndJSON(t *testing.T) {
-	root := testProject(t, checkStepsYml)
+	root := testProject(t, checkRunYml)
 	out, err := runCommand(t, "-c", root, "ps")
 	if err != nil {
 		t.Fatalf("ps: %v\n%s", err, out)
@@ -126,7 +127,7 @@ func TestPsNoneAndJSON(t *testing.T) {
 }
 
 func TestPsRunningAndStale(t *testing.T) {
-	root := testProject(t, checkStepsYml)
+	root := testProject(t, checkRunYml)
 	pidFile := filepath.Join(root, ".run", "server.pid")
 	if err := os.MkdirAll(filepath.Dir(pidFile), 0755); err != nil {
 		t.Fatal(err)
@@ -156,7 +157,7 @@ func TestPsRunningAndStale(t *testing.T) {
 }
 
 func TestPsMalformedPidFile(t *testing.T) {
-	root := testProject(t, checkStepsYml)
+	root := testProject(t, checkRunYml)
 	pidFile := filepath.Join(root, ".run", "server.pid")
 	if err := os.MkdirAll(filepath.Dir(pidFile), 0755); err != nil {
 		t.Fatal(err)

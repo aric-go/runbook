@@ -3,6 +3,7 @@
 > 状态：已实施（2026-12-30）
 > 决策点按"建议"列执行（D1 steps 进 runbook.yml、D2 production、D3 port 0、D4 提供 --json、D5 lsof 仅增强、D6 deploy 不接 check）
 > 前置文档：003-deploy-git-pull.md
+> 后续文档：005-config-command-unification.md（`steps` 已改名为 `run`，`smoke` 布尔已改为 `smoke.enabled` 对象；本文中的配置片段是当时的形态）
 > 样例工程：~/github/aric-tpls/hono-cms-bun-starter
 > 实施偏差见文末第 11 节
 

@@ -15,6 +15,7 @@ import (
 	"runbook/internal/config"
 	"runbook/internal/proc"
 	"runbook/internal/project"
+	"runbook/internal/shell"
 	ver "runbook/internal/version"
 
 	"github.com/spf13/cobra"
@@ -42,19 +43,12 @@ func newDeployCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if keys := loaded.DeprecatedDeployKeys(); len(keys) > 0 {
-				return fmt.Errorf("%s still contains %s, which the git-pull deploy model dropped; delete them from %s (see docs/requirements/003-deploy-git-pull.md)",
-					config.ProjectFileName, strings.Join(keys, ", "), config.ProjectFileName)
-			}
 			if len(args) >= 1 {
 				loaded.Deploy.Level = args[0]
 			}
 			cfg, err := loaded.ValidateDeploy(root, layout)
 			if err != nil {
 				return err
-			}
-			if legacy := config.LegacyEnv(); len(legacy) > 0 {
-				fmt.Fprintf(cmd.ErrOrStderr(), viper.GetString("commands.deploy.legacy_env")+"\n", strings.Join(legacy, ", "))
 			}
 
 			deps := []string{"git"}
@@ -137,6 +131,14 @@ func (r *deployRunner) printCommand(name string, args ...string) {
 }
 
 func (r *deployRunner) printSSH(host, script string) {
+	if strings.Contains(script, "\n") {
+		fmt.Fprintf(r.out, "  $ ssh %s <<'EOF'\n", host)
+		for _, line := range strings.Split(strings.TrimRight(script, "\n"), "\n") {
+			fmt.Fprintf(r.out, "    %s\n", line)
+		}
+		fmt.Fprintln(r.out, "  EOF")
+		return
+	}
 	fmt.Fprintf(r.out, "  $ ssh %s %s\n", host, strconv.Quote(script))
 }
 
@@ -260,9 +262,9 @@ func (r *deployRunner) execute() error {
 			return err
 		}
 	}
-	if script := strings.TrimSpace(r.cfg.BuildScript); script != "" {
-		r.step("run local build script")
-		if err := r.runScript(script); err != nil {
+	if len(r.cfg.Run) > 0 {
+		r.step("run local preflight commands")
+		if err := r.runCommands(r.cfg.Run); err != nil {
 			return err
 		}
 	}
@@ -280,16 +282,18 @@ func (r *deployRunner) execute() error {
 	return nil
 }
 
-// runScript executes a user-configured build script from runbook.yml through
-// the platform shell, or prints it in dry-run mode. The script is trusted
-// project configuration (checked into git), unlike remote ssh parameters.
-func (r *deployRunner) runScript(script string) error {
+// runCommands executes deploy.run through the platform shell, or prints the
+// commands in dry-run mode. They are trusted project configuration (checked into
+// git), unlike the remote ssh parameters that are validated field by field.
+func (r *deployRunner) runCommands(commands []string) error {
 	if r.dryRun {
-		fmt.Fprintf(r.out, "  $ %s\n", script)
+		for _, command := range commands {
+			fmt.Fprintf(r.out, "  $ %s\n", command)
+		}
 		return nil
 	}
-	if err := runShellScript(r.out, r.errOut, r.root, script, r.verbose); err != nil {
-		return fmt.Errorf("build script %w", err)
+	if err := shell.Each(r.out, r.errOut, r.root, commands, r.verbose); err != nil {
+		return fmt.Errorf("deploy.run %w", err)
 	}
 	return nil
 }
@@ -482,13 +486,13 @@ func (r *deployRunner) deployRemote() error {
 		}
 	}
 
-	if script := strings.TrimSpace(rm.BuildScript); script != "" {
-		r.step("build on %s", rm.Host)
-		if err := r.sshRun(rm.Host, bunOnPath()+"cd "+rm.AppDir+" && "+script); err != nil {
+	if len(rm.Run) > 0 {
+		r.step("run deploy.remote.run on %s", rm.Host)
+		if err := r.sshRun(rm.Host, remoteScript(rm.AppDir, rm.Run)); err != nil {
 			return err
 		}
 		if !r.dryRun {
-			r.ok("remote build done")
+			r.ok("remote commands done")
 		}
 	}
 
@@ -497,14 +501,17 @@ func (r *deployRunner) deployRemote() error {
 			return err
 		}
 	}
-	if script := strings.TrimSpace(rm.Migrate); script != "" {
-		r.step("run remote migrations")
-		cmd := "cd " + rm.AppDir + " && "
+	if len(rm.Migrate) > 0 {
+		r.step("run deploy.remote.migrate")
+		commands := rm.Migrate
 		if rm.DBFile != "" {
-			cmd += "DATABASE_FILE=" + rm.DBFile + " "
+			prefix := "DATABASE_FILE=" + rm.DBFile + " "
+			commands = make([]string, len(rm.Migrate))
+			for i, command := range rm.Migrate {
+				commands[i] = prefix + command
+			}
 		}
-		cmd += script
-		if err := r.sshRun(rm.Host, cmd); err != nil {
+		if err := r.sshRun(rm.Host, remoteScript(rm.AppDir, commands)); err != nil {
 			return err
 		}
 		if !r.dryRun {
@@ -552,7 +559,7 @@ func (r *deployRunner) preflightRemote(rm config.RemoteConfig) error {
 			rm.AppDir, rm.Host, rm.Host, rm.AppDir, rm.Service)
 	}
 	bins := []string{"git", "curl"}
-	if rm.InstallArgs != "" || rm.BuildScript != "" {
+	if rm.InstallArgs != "" || len(rm.Run) > 0 {
 		bins = append(bins, "bun")
 	}
 	if rm.DBFile != "" {
@@ -677,6 +684,22 @@ func (r *deployRunner) waitRemoteHealth(rm config.RemoteConfig) error {
 // is missing from PATH.
 func bunOnPath() string {
 	return `{ command -v bun >/dev/null || export PATH="/usr/local/bin:$PATH"; } && `
+}
+
+// remoteScript builds the multi-line script run over ssh for deploy.remote.run
+// and deploy.remote.migrate: fail fast, make bun reachable for non-interactive
+// ssh shells, change into app_dir once, then run each command on its own line so
+// && and pipes inside an entry keep working.
+func remoteScript(appDir string, commands []string) string {
+	var b strings.Builder
+	b.WriteString("set -eu\n")
+	b.WriteString("command -v bun >/dev/null || export PATH=\"/usr/local/bin:$PATH\"\n")
+	b.WriteString("cd " + appDir + "\n")
+	for _, command := range commands {
+		b.WriteString(command)
+		b.WriteString("\n")
+	}
+	return b.String()
 }
 
 func shortSHA(sha string) string {

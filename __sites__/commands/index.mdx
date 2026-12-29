@@ -22,12 +22,12 @@ description: runbook 全部命令、全局参数与使用示例
 
 | 命令 | 别名 | 作用 |
 |------|------|------|
-| [dev](/commands/dev) | `d` | 前台执行 `bun run <project.dev.script>` 并转发进程组信号 |
+| [dev](/commands/dev) | `d` | 前台执行 `project.dev.run` 并转发进程组信号 |
 | [start](/commands/start) | `up` | 按 `project.start` 后台启动服务并轮询健康检查 |
 | [down](/commands/down) | `dw` | 停止后台服务，必要时 `SIGKILL` 兜底 |
 | [logs](/commands/logs) | `l` | 纯 Go 跟踪 `project.start.log_file` |
 | [ps](/commands/ps) | `st` | 报告 pid 三态、运行时长、命令行与端口归属 |
-| [check](/commands/check) | `ch` | 跑 `project.check.steps` 并起一次隔离的 smoke |
+| [check](/commands/check) | `ch` | 跑 `project.check.run` 并起一次隔离的 smoke |
 
 ## 版本管理
 

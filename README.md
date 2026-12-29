@@ -2,7 +2,7 @@
 
 > Reusable Go CLI for project tasks, releases, and daemon lifecycle.
 
-单二进制的 Go CLI，用约定收敛跨项目重复的任务命令。`bump` / `dev` / `start` / `down` / `logs` / `ps` 在没有配置时按 Bun workspace 约定零配置可用；项目根出现 `runbook.yml` 后，按其中的 `project:` / `deploy:` 段工作（随项目进 git，不读部署环境变量），`check` 的检查步骤也来自这里的 `project.check`。
+单二进制的 Go CLI，用约定收敛跨项目重复的任务命令。`bump` / `dev` / `start` / `down` / `logs` / `ps` 在没有配置时按 Bun workspace 约定零配置可用；项目根出现 `runbook.yml` 后，按其中的 `project:` / `deploy:` 段工作（随项目进 git，不读部署环境变量），`check` 要跑的命令也来自这里的 `project.check`。
 
 ## 安装
 
@@ -28,7 +28,7 @@ just macos-build
 project:
   layout: single
   dev:
-    script: dev                  # runbook dev 执行 bun run <script>
+    run: bun run dev             # runbook dev 执行这一条前台命令
   start:
     dir: .                       # 服务进程工作目录
     entry: app/server.tsx        # 入口，相对 dir
@@ -41,9 +41,29 @@ project:
 
 未声明的字段回落到该布局的默认值；`-p/--port`、`-H/--health-path` 等 flag 仍可临时覆盖。
 
+### 执行命令只有一种写法
+
+`runbook.yml` 里凡是要「执行命令」的地方，字段名一律是 `run`，值是**一条命令**或**命令列表**：
+
+```yaml
+deploy:
+  run: bunx tsc --noEmit            # 一条命令
+  remote:
+    run:                            # 命令列表：按顺序执行，失败即停
+      - bun run css:build
+      - bun db/migrate.ts
+```
+
+- 每条命令原文交给平台 shell（`sh -c`；Windows 为 `cmd /C`），支持 `&&`、管道、多步命令。
+- **没有裸词解析**：不会把 `dev` 猜成 `package.json` 的 `dev` 脚本，要跑它就得写 `bun run dev`。
+- **没有兼容层**：旧字段名（`project.dev.script` / `project.check.steps` / `deploy.build_script` / `deploy.remote.build_script` / `deploy.remote.migrate_script`）已删除，出现即报错并提示新名字。
+- **未知字段直接报错**：写错字段名不会静默沿用旧行为。
+- **行为开关必须显式写**：`deploy.bump`、`project.check.smoke.enabled` 不给默认值；纯参数（`timeout` / `port` / `install_args`）保留默认并由模板写明。
+- `project.dev.run` 必须恰好一条（dev 是前台进程）；`deploy.run` / `deploy.remote.run` / `deploy.remote.migrate` / `project.check.run` 可以是空列表（跳过）。
+
 ## `dev`（别名 `d`）
 
-定位项目根后，在根目录前台执行 `bun run <project.dev.script>`（缺省 `dev`，即根 `package.json` 的 `dev` 脚本）：
+定位项目根后，在根目录前台执行 `project.dev.run`（经由平台 shell；项目没有 `runbook.yml` 时用内建默认 `bun run dev`）：
 
 - 子进程置于独立进程组（`Setpgid`），`SIGINT` / `SIGTERM` 转发给整个进程组，2s 后仍存活则 `SIGKILL` 兜底；Ctrl-C 时前后端一起退出。
 - stdout / stderr 与退出码原样透传；被信号终止时返回 `128 + 信号值`（如 `SIGINT` → `130`）。
@@ -54,7 +74,7 @@ runbook d                # 别名
 runbook -c apps/web dev  # 从子目录定位项目根
 ```
 
-无需额外 flag，仅使用全局 `-c/--cwd` 与 `-V/--verbose`（`-V` 输出子进程 PID、项目根与脚本名到 stderr）。
+无需额外 flag，仅使用全局 `-c/--cwd` 与 `-V/--verbose`（`-V` 输出子进程 PID、项目根与命令到 stderr）。`project.dev.run` 写了多条会直接报错。
 
 ## `bump`（别名 `bv`）
 
@@ -177,10 +197,10 @@ runbook ps -p 3300        # 探测别的端口
 
 ## `check`（别名 `ch`）
 
-读 `runbook.yml` 的 `project.check`，先跑 `steps` 再做一次隔离的 smoke：
+读 `runbook.yml` 的 `project.check`，先跑 `run` 再按 `smoke` 做一次隔离的冒烟：
 
-- `steps` 在项目根通过 `sh -c` 顺序执行，stdout/stderr 直通，任一步非零退出立即中止并报告失败序号。
-- smoke 用 `.run/check.pid` / `.run/check.log` 起入口，**不碰 `project.start.pid_file`**；端口默认由内核分配（`port: 0`），因此 `just dev` 或后台服务正在运行时既不会被杀，也不会把自己的健康响应当成本次 smoke 通过。`proc.Start` 内建的健康轮询成功即通过，不需要额外 `curl`。
+- `run` 在项目根通过平台 shell 顺序执行，stdout/stderr 直通，任一条非零退出立即中止并报告失败位置。
+- `smoke.enabled: true` 时用 `.run/check.pid` / `.run/check.log` 起入口，**不碰 `project.start.pid_file`**；端口默认由内核分配（`port: 0`），因此 `just dev` 或后台服务正在运行时既不会被杀，也不会把自己的健康响应当成本次 smoke 通过。`proc.Start` 内建的健康轮询成功即通过，不需要额外 `curl`。
 - 收尾用 2s 宽限期优雅停止（`-V` 才显示强制 kill 的诊断），失败时打印 `.run/check.log` 尾部。
 
 ```yaml
@@ -190,28 +210,29 @@ project:
     port: 3210
     health_path: /api/health
   check:
-    steps:                        # 顺序执行，失败即停
+    run:                          # 顺序执行，失败即停
       - bunx tsc --noEmit
       - bun run css:build
-    smoke: true                   # false = 只跑 steps
-    env: production               # production 且配了 env_file 时校验其存在
-    port: 0                       # 0 = 自动挑空闲端口
-    timeout: 20s
+    smoke:                        # 行为开关，必须显式写
+      enabled: true               # false = 只跑 run
+      env: production             # production 且配了 env_file 时校验其存在
+      port: 0                     # 0 = 自动挑空闲端口
+      timeout: 20s
 ```
 
 ```sh
-runbook check              # steps + smoke
-runbook ch --no-smoke      # 只跑 steps（等价原来的 just typecheck css-build）
+runbook check              # run + smoke
+runbook ch --no-smoke      # 只跑 run（等价原来的 just typecheck css-build）
 runbook check -n           # 只看计划
-runbook check -e development   # 本机没有 .env.production 时退让
+runbook check -e development   # 本机没有 .env.production 时退让（flag 优先于配置）
 ```
 
 | Flag | 说明 |
 | --- | --- |
-| `--no-smoke` | 只跑 `steps`，跳过 smoke |
-| `-p, --port <int>` | smoke 端口，`0` 表示自动分配（默认取 `project.check.port`） |
-| `-e, --env <name>` | smoke 的 `NODE_ENV`，默认取 `project.check.env` |
-| `-t, --timeout <dur>` | smoke 健康检查预算，默认取 `project.check.timeout`（`20s`） |
+| `--no-smoke` | 只跑 `run`，跳过 smoke |
+| `-p, --port <int>` | smoke 端口，`0` 表示自动分配（默认取 `project.check.smoke.port`） |
+| `-e, --env <name>` | smoke 的 `NODE_ENV`，默认取 `project.check.smoke.env` |
+| `-t, --timeout <dur>` | smoke 健康检查预算，默认取 `project.check.smoke.timeout`（`20s`） |
 | `-n, --dry-run` | 只打印步骤与 smoke 计划 |
 
 ## `init`（别名 `i`）
@@ -223,7 +244,7 @@ runbook init          # 生成 runbook.yml；已存在时报错
 runbook i -f          # 覆盖已存在的文件
 ```
 
-生成文件按子命令分段：`project:`（`layout` / `dev` / `start` / `check`）与 `deploy:`（`mode` / `level` / `bump` / `build_script` / `version_file` / `local`，远端示例以注释给出），不含 `version` 字段；文件随项目进 git，只放非敏感配置，凭据留在被 gitignore 的 `.env.production`。
+生成文件按子命令分段：`project:`（`layout` / `dev.run` / `start` / `check.run` + `check.smoke`）与 `deploy:`（`mode` / `level` / `bump` / `run` / `version_file` / `local`，远端示例以注释给出），不含 `version` 字段；文件随项目进 git，只放非敏感配置，凭据留在被 gitignore 的 `.env.production`。
 
 | Flag | 说明 |
 | --- | --- |
@@ -231,22 +252,23 @@ runbook i -f          # 覆盖已存在的文件
 
 ## `deploy`（别名 `dp`）
 
-读取项目根 `runbook.yml` 的 `deploy:` 段，校验后执行「版本号递增 → 可选本地构建 → 本机重启 / 服务器 pull 重启」：
+读取项目根 `runbook.yml` 的 `deploy:` 段，校验后执行「版本号递增 → `deploy.run` 本地预检 → 本机重启 / 服务器 pull 重启」：
 
 - 版本递增：按 `deploy.version_file`（workspace 缺省 `apps/web/package.json`，single 缺省 `package.json`）递增并提交 `chore(release): vX.Y.Z`；`deploy.bump: false` 可跳过。
-- `deploy.build_script` 非空时在项目根执行，作为本地预检（其产物不上传，远端构建用 `remote.build_script`）。
+- `deploy.run` 非空时在项目根顺序执行，作为本地预检（其产物不上传，远端构建用 `remote.run`）。
 - `mode: local`：复用 `internal/proc` 以 `NODE_ENV=production` 重启后端并轮询健康检查。
 - `mode: remote`：服务器上保留一份整仓 git 克隆（`deploy.remote.app_dir`），**不上传任何文件**，流水线为：
   1. 校验本地分支已 push：无 upstream / 落后上游 / 领先上游（未加 `--push`）都会中止；加 `--push` 则先 `git push origin HEAD:<branch>`。
   2. 预检远端：`app_dir` 必须是已有克隆（不会自动 clone），并检查 `git` / `curl` / `bun` / `sqlite3` 是否就位。
   3. `git fetch --prune origin` + `git merge --ff-only origin/<branch>`（`--hard` 改为 `reset --hard`），失败时打印远端 `git status --porcelain`。
   4. 校验远端 `HEAD` 与本地 `HEAD` 一致，不一致即中止。
-  5. `bun install <install_args>`（默认 `--frozen-lockfile`，置空则跳过）、可选 `remote.build_script`。
-  6. 按 `db_file` 用 `sqlite3 .backup` 备份库（`backup_dir` 相对挂 `app_dir` 下，绝对原样使用）→ 带 `DATABASE_FILE=` 执行 `migrate_script` → `systemctl restart <service>` → 轮询健康检查。
+  5. `bun install <install_args>`（默认 `--frozen-lockfile`，置空则跳过）、可选 `remote.run`。
+  6. 按 `db_file` 用 `sqlite3 .backup` 备份库（`backup_dir` 相对挂 `app_dir` 下，绝对原样使用）→ 带 `DATABASE_FILE=` 执行 `remote.migrate` → `systemctl restart <service>` → 轮询健康检查。
+  - `remote.run` / `remote.migrate` 以多行冒烟安全的脚本下发（`set -eu` + `cd app_dir` + 逐条命令），任一命令失败即中止，`systemctl restart` 不会执行。
   7. 输出 old/new commit 与回滚命令（`git reset --hard <old> && systemctl restart <service>`）。
   - 运行期数据（库、上传目录、`.env.production`）由项目 `.gitignore` 保证不被 git 管，不再需要 rsync 排除清单。
-  - 旧配置字段 `deploy.target` / `deploy.web_dist` / `deploy.remote.src` / `excludes` / `rsync_delete` / `web_dir` 已废弃，`deploy` 遇到会直接报错要求删除。
-- `-n/--dry-run` 只做配置与依赖预检并打印计划，不产生副作用；旧 `DEPLOY_*` / `BUN_REGISTRY` / `API_PORT` 环境变量会被提示并忽略。
+  - 任何未知字段（含已删除的 `deploy.target` / `deploy.web_dist` / `deploy.remote.src` / `build_script` / `migrate_script` 等）都会在加载 `runbook.yml` 时报错，不做兼容。
+- `-n/--dry-run` 只做配置与依赖预检并打印计划，不产生副作用；不再读取任何 `DEPLOY_*` / `BUN_REGISTRY` / `API_PORT` 环境变量。
 
 ```sh
 runbook init                     # 首次生成配置
@@ -267,6 +289,8 @@ runbook dp --hard                # 服务器有本地改动时重置到 origin/<
 
 - [实施计划](docs/requirements/002-implementation-plan.md)：命令规格与真实项目迁移验证（含按需加载 `runbook.yml` 的修订说明）。
 - [deploy 子命令设计](docs/superpowers/specs/2026-12-29-deploy-command-design.md)：`init` / `deploy` 的配置契约、校验规则与执行编排。
+- [check / ps 收编](docs/requirements/004-check-and-ps.md)：把 justfile 里的检查与状态探测收进 CLI。
+- [配置命令写法统一](docs/requirements/005-config-command-unification.md)：`run` 一种写法、单一执行器、无兼容层、未知键报错。
 - 帮助文案集中在 `internal/config/assets/strings.yml`，由 Viper 读取内嵌文案。
 
 ## 开发

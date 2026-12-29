@@ -5,12 +5,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
 	"runbook/internal/project"
 
+	"github.com/go-viper/mapstructure/v2"
 	"github.com/spf13/viper"
 )
 
@@ -20,51 +23,78 @@ var projectAssets embed.FS
 // ProjectFileName is the project-level configuration shared by subcommands.
 const ProjectFileName = project.ProjectFile
 
-// DeprecatedDeployKeys are fields from the rsync push model. deploy refuses to
-// run while they are present, so an old runbook.yml fails loudly instead of
-// silently ignoring settings that no longer have any effect.
-var DeprecatedDeployKeys = []string{
-	"deploy.target",
-	"deploy.web_dist",
-	"deploy.remote.src",
-	"deploy.remote.excludes",
-	"deploy.remote.rsync_delete",
-	"deploy.remote.web_dir",
-}
+// DefaultDevRun is what `runbook dev` runs when the project has no runbook.yml
+// at all. A present runbook.yml must declare project.dev.run itself.
+const DefaultDevRun = "bun run dev"
 
 // InitTemplate returns the embedded runbook.yml template used by `runbook init`.
 func InitTemplate() ([]byte, error) {
 	return projectAssets.ReadFile("assets/runbook.yml.tpl")
 }
 
-// ProjectConfig mirrors the top-level sections of runbook.yml. Unknown top-level
-// sections are ignored so future commands can add their own without breaking
-// older files.
+// Commands is either one command or an ordered list of commands. YAML accepts a
+// string or a list of strings; each entry is passed verbatim to the platform
+// shell. There is no bare-word lookup, no package.json script resolution and no
+// per-field executor: run: means "run this through the shell".
+type Commands []string
+
+// commandsDecodeHook normalises "string | list of strings" into Commands. The
+// value shape is strict: non-string elements are rejected instead of coerced.
+func commandsDecodeHook() mapstructure.DecodeHookFunc {
+	commandsType := reflect.TypeOf(Commands(nil))
+	return func(_ reflect.Type, to reflect.Type, data any) (any, error) {
+		if to != commandsType {
+			return data, nil
+		}
+		switch v := data.(type) {
+		case nil:
+			return Commands(nil), nil
+		case string:
+			return Commands{v}, nil
+		case []string:
+			return Commands(v), nil
+		case []any:
+			out := make(Commands, 0, len(v))
+			for i, item := range v {
+				s, ok := item.(string)
+				if !ok {
+					return nil, fmt.Errorf("command %d is %T, want a string", i+1, item)
+				}
+				out = append(out, s)
+			}
+			return out, nil
+		}
+		return data, nil
+	}
+}
+
+// renamedKeys turns "field was renamed" into an actionable message instead of a
+// bare unknown-key error. There is no compatibility layer: old names are gone.
+var renamedKeys = map[string]string{
+	"project.dev.script":           "project.dev.run",
+	"project.check.steps":          "project.check.run",
+	"deploy.build_script":          "deploy.run",
+	"deploy.remote.build_script":   "deploy.remote.run",
+	"deploy.remote.migrate_script": "deploy.remote.migrate",
+}
+
+// ProjectConfig mirrors the top-level sections of runbook.yml.
 type ProjectConfig struct {
 	Project ProjectSection `mapstructure:"project"`
 	Deploy  DeployConfig   `mapstructure:"deploy"`
-
-	// deprecated lists deploy keys found in runbook.yml that the git-pull model
-	// no longer understands; only deploy rejects them.
-	deprecated []string
 }
 
-// DeprecatedDeployKeys returns the legacy deploy keys present in runbook.yml.
-func (c ProjectConfig) DeprecatedDeployKeys() []string {
-	return c.deprecated
-}
-
-// ProjectSection declares the layout used by dev/start/down/logs/deploy. Every
-// field is optional: missing values fall back to the defaults of the layout kind.
+// ProjectSection declares the layout and the commands used by dev/check.
+// Missing sections keep the layout defaults of the layout kind.
 type ProjectSection struct {
-	Layout string      `mapstructure:"layout"`
-	Dev    DevConfig   `mapstructure:"dev"`
-	Start  StartConfig `mapstructure:"start"`
-	Check  CheckConfig `mapstructure:"check"`
+	Layout string       `mapstructure:"layout"`
+	Dev    DevConfig    `mapstructure:"dev"`
+	Start  StartConfig  `mapstructure:"start"`
+	Check  *CheckConfig `mapstructure:"check"`
 }
 
 type DevConfig struct {
-	Script string `mapstructure:"script"`
+	Run Commands `mapstructure:"run"`
 }
 
 type StartConfig struct {
@@ -79,41 +109,65 @@ type StartConfig struct {
 
 // CheckConfig mirrors the project.check section read by `runbook check`.
 type CheckConfig struct {
-	Steps   []string      `mapstructure:"steps"`
-	Smoke   *bool         `mapstructure:"smoke"`
+	Run   Commands     `mapstructure:"run"`
+	Smoke *SmokeConfig `mapstructure:"smoke"`
+}
+
+// SmokeConfig is the "start the service once and probe its health" step of
+// check. Whether it runs is a behaviour switch, so enabled must be written.
+type SmokeConfig struct {
+	Enabled *bool         `mapstructure:"enabled"`
 	Env     string        `mapstructure:"env"`
 	Port    int           `mapstructure:"port"`
 	Timeout time.Duration `mapstructure:"timeout"`
 }
 
-// ValidateCheck applies defaults to project.check and returns a config that is
-// safe to execute. steps run through the platform shell, so empty entries are
-// dropped rather than executed as no-ops.
+// DevRun returns the single foreground command used by `runbook dev`.
+func (c ProjectConfig) DevRun() (string, error) {
+	cmds, err := normalizeCommands("project.dev.run", c.Project.Dev.Run)
+	if err != nil {
+		return "", err
+	}
+	switch len(cmds) {
+	case 0:
+		return "", fmt.Errorf("project.dev.run is missing (dev runs one foreground command, e.g. \"bun run dev\")")
+	case 1:
+		return cmds[0], nil
+	}
+	return "", fmt.Errorf("project.dev.run has %d commands, dev runs exactly one foreground command", len(cmds))
+}
+
+// ValidateCheck returns a check config that is safe to execute.
 func (c ProjectConfig) ValidateCheck() (CheckConfig, error) {
-	cfg := c.Project.Check
-	steps := make([]string, 0, len(cfg.Steps))
-	for _, s := range cfg.Steps {
-		if s = strings.TrimSpace(s); s != "" {
-			steps = append(steps, s)
-		}
+	if c.Project.Check == nil {
+		return CheckConfig{}, fmt.Errorf("project.check is missing (see the runbook init template)")
 	}
-	cfg.Steps = steps
+	cfg := *c.Project.Check
+	run, err := normalizeCommands("project.check.run", cfg.Run)
+	if err != nil {
+		return cfg, err
+	}
+	cfg.Run = run
 	if cfg.Smoke == nil {
-		enabled := true
-		cfg.Smoke = &enabled
+		return cfg, fmt.Errorf("project.check.smoke must be set: enabled/env/port/timeout (enabled: false skips the service probe)")
 	}
-	if cfg.Env == "" {
-		cfg.Env = "production"
+	smoke := *cfg.Smoke
+	if smoke.Enabled == nil {
+		return cfg, fmt.Errorf("project.check.smoke.enabled must be set to true or false")
 	}
-	if cfg.Timeout == 0 {
-		cfg.Timeout = 20 * time.Second
+	if smoke.Env == "" {
+		smoke.Env = "production"
 	}
-	if cfg.Port < 0 || cfg.Port > 65535 {
-		return cfg, fmt.Errorf("project.check.port must be between 0 (auto) and 65535")
+	if smoke.Timeout == 0 {
+		smoke.Timeout = 20 * time.Second
 	}
-	if cfg.Timeout < 0 {
-		return cfg, fmt.Errorf("project.check.timeout must be positive")
+	if smoke.Port < 0 || smoke.Port > 65535 {
+		return cfg, fmt.Errorf("project.check.smoke.port must be between 0 (auto) and 65535")
 	}
+	if smoke.Timeout < 0 {
+		return cfg, fmt.Errorf("project.check.smoke.timeout must be positive")
+	}
+	cfg.Smoke = &smoke
 	return cfg, nil
 }
 
@@ -123,8 +177,8 @@ type DeployConfig struct {
 	Mode        string       `mapstructure:"mode"`
 	Level       string       `mapstructure:"level"`
 	Bump        *bool        `mapstructure:"bump"`
-	BuildScript string       `mapstructure:"build_script"`
 	VersionFile string       `mapstructure:"version_file"`
+	Run         Commands     `mapstructure:"run"`
 	Local       LocalConfig  `mapstructure:"local"`
 	Remote      RemoteConfig `mapstructure:"remote"`
 }
@@ -150,11 +204,13 @@ type RemoteConfig struct {
 	BunRegistry   string        `mapstructure:"bun_registry"`
 	// InstallArgs are appended to `bun install`; empty skips the install step.
 	InstallArgs string `mapstructure:"install_args"`
-	// BuildScript runs inside app_dir after the pull, before the restart.
-	BuildScript string `mapstructure:"build_script"`
-	DBFile      string `mapstructure:"db_file"`
-	BackupDir   string `mapstructure:"backup_dir"`
-	Migrate     string `mapstructure:"migrate_script"`
+	// Run runs inside app_dir after the pull, before the restart.
+	Run Commands `mapstructure:"run"`
+	// Migrate runs inside app_dir before the restart, with DATABASE_FILE set
+	// when db_file is configured.
+	Migrate   Commands `mapstructure:"migrate"`
+	DBFile    string   `mapstructure:"db_file"`
+	BackupDir string   `mapstructure:"backup_dir"`
 }
 
 // Layout resolves the project layout with defaults applied.
@@ -165,9 +221,6 @@ func (c ProjectConfig) Layout() project.Layout {
 		l = project.DefaultSingleLayout()
 	}
 	l.Kind = kind
-	if s := c.Project.Dev.Script; s != "" {
-		l.DevScript = s
-	}
 	if s := c.Project.Start.Dir; s != "" {
 		l.StartDir = s
 	}
@@ -196,15 +249,8 @@ func (c ProjectConfig) Layout() project.Layout {
 // It reports ok=false when the file is absent so the caller falls back to the
 // zero-config workspace convention.
 func ResolveLayout(root string) (project.Layout, bool, error) {
-	path := filepath.Join(root, ProjectFileName)
-	if _, err := os.Stat(path); err != nil {
-		if os.IsNotExist(err) {
-			return project.Layout{}, false, nil
-		}
-		return project.Layout{}, false, fmt.Errorf("stat %s: %w", path, err)
-	}
-	cfg, err := LoadProject(root)
-	if err != nil {
+	cfg, ok, err := LoadProjectOptional(root)
+	if err != nil || !ok {
 		return project.Layout{}, false, err
 	}
 	return cfg.Layout(), true, nil
@@ -214,49 +260,68 @@ func ResolveLayout(root string) (project.Layout, bool, error) {
 // characters from values interpolated into remote ssh commands.
 var safeValueRe = regexp.MustCompile(`^[A-Za-z0-9_@:/.+-]+$`)
 
-var legacyEnvVars = []string{
-	"DEPLOY_HOST", "DEPLOY_APP_DIR", "DEPLOY_WEB_DIR", "DEPLOY_SERVICE",
-	"DEPLOY_PUBLIC_URL", "BUN_REGISTRY", "API_PORT",
-}
-
-// LegacyEnv returns deployment environment variables still present in the
-// process environment; deploy prints a one-time migration hint and ignores them.
-func LegacyEnv() []string {
-	var found []string
-	for _, name := range legacyEnvVars {
-		if _, ok := os.LookupEnv(name); ok {
-			found = append(found, name)
-		}
-	}
-	return found
-}
-
-// LoadProject reads <root>/runbook.yml with an isolated viper instance so it
-// never merges into the embedded command strings.
+// LoadProject reads <root>/runbook.yml; a missing file is an error.
 func LoadProject(root string) (ProjectConfig, error) {
+	cfg, ok, err := LoadProjectOptional(root)
+	if err != nil {
+		return ProjectConfig{}, err
+	}
+	if !ok {
+		return ProjectConfig{}, fmt.Errorf("missing %s, run 'runbook init' to generate one", ProjectFileName)
+	}
+	return cfg, nil
+}
+
+// LoadProjectOptional reads <root>/runbook.yml with an isolated viper instance so
+// it never merges into the embedded command strings. Unknown keys are an error:
+// a typo in a field name must not silently keep the old behaviour.
+func LoadProjectOptional(root string) (ProjectConfig, bool, error) {
 	path := filepath.Join(root, ProjectFileName)
 	if _, err := os.Stat(path); err != nil {
 		if os.IsNotExist(err) {
-			return ProjectConfig{}, fmt.Errorf("missing %s, run 'runbook init' to generate one", ProjectFileName)
+			return ProjectConfig{}, false, nil
 		}
-		return ProjectConfig{}, fmt.Errorf("stat %s: %w", path, err)
+		return ProjectConfig{}, false, fmt.Errorf("stat %s: %w", path, err)
 	}
 	v := viper.New()
 	v.SetConfigFile(path)
 	v.SetConfigType("yaml")
 	if err := v.ReadInConfig(); err != nil {
-		return ProjectConfig{}, fmt.Errorf("read %s: %w", ProjectFileName, err)
+		return ProjectConfig{}, true, fmt.Errorf("read %s: %w", ProjectFileName, err)
 	}
 	var cfg ProjectConfig
-	if err := v.Unmarshal(&cfg); err != nil {
-		return ProjectConfig{}, fmt.Errorf("parse %s: %w", ProjectFileName, err)
+	var md mapstructure.Metadata
+	err := v.Unmarshal(&cfg,
+		viper.DecodeHook(mapstructure.ComposeDecodeHookFunc(
+			mapstructure.StringToTimeDurationHookFunc(),
+			commandsDecodeHook(),
+		)),
+		func(c *mapstructure.DecoderConfig) { c.Metadata = &md },
+	)
+	if err != nil {
+		return ProjectConfig{}, true, fmt.Errorf("parse %s: %w", ProjectFileName, err)
 	}
-	for _, key := range DeprecatedDeployKeys {
-		if v.IsSet(key) {
-			cfg.deprecated = append(cfg.deprecated, key)
+	if unknown := describeUnknownKeys(md.Unused); unknown != "" {
+		return ProjectConfig{}, true, fmt.Errorf("%s has unknown keys: %s", ProjectFileName, unknown)
+	}
+	return cfg, true, nil
+}
+
+func describeUnknownKeys(keys []string) string {
+	if len(keys) == 0 {
+		return ""
+	}
+	sorted := append([]string(nil), keys...)
+	sort.Strings(sorted)
+	out := make([]string, 0, len(sorted))
+	for _, key := range sorted {
+		if to, ok := renamedKeys[key]; ok {
+			out = append(out, fmt.Sprintf("%s (renamed to %s)", key, to))
+			continue
 		}
+		out = append(out, key)
 	}
-	return cfg, nil
+	return strings.Join(out, ", ")
 }
 
 // ValidateDeploy applies defaults (guided by the project layout) and checks the
@@ -274,9 +339,13 @@ func (c ProjectConfig) ValidateDeploy(root string, layout project.Layout) (Deplo
 		}
 	}
 	if cfg.Bump == nil {
-		enabled := true
-		cfg.Bump = &enabled
+		return cfg, fmt.Errorf("deploy.bump must be set to true or false")
 	}
+	run, err := normalizeCommands("deploy.run", cfg.Run)
+	if err != nil {
+		return cfg, err
+	}
+	cfg.Run = run
 	switch cfg.Mode {
 	case "local", "remote":
 	default:
@@ -347,6 +416,12 @@ func (c ProjectConfig) ValidateDeploy(root string, layout project.Layout) (Deplo
 	if r.InstallArgs == "" {
 		r.InstallArgs = "--frozen-lockfile"
 	}
+	if r.Run, err = normalizeCommands("deploy.remote.run", r.Run); err != nil {
+		return cfg, err
+	}
+	if r.Migrate, err = normalizeCommands("deploy.remote.migrate", r.Migrate); err != nil {
+		return cfg, err
+	}
 
 	required := []struct{ name, value string }{
 		{"deploy.remote.host", r.Host},
@@ -395,6 +470,20 @@ func (c ProjectConfig) ValidateDeploy(root string, layout project.Layout) (Deplo
 	}
 	cfg.Remote = r
 	return cfg, nil
+}
+
+// normalizeCommands trims entries and rejects empty ones: an empty command is a
+// mistake, not a no-op to skip silently.
+func normalizeCommands(name string, commands Commands) (Commands, error) {
+	out := make(Commands, 0, len(commands))
+	for i, command := range commands {
+		command = strings.TrimSpace(command)
+		if command == "" {
+			return nil, fmt.Errorf("%s[%d] is empty", name, i+1)
+		}
+		out = append(out, command)
+	}
+	return out, nil
 }
 
 func validateSafe(name, value string) error {

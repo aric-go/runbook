@@ -1,11 +1,11 @@
 ---
 title: dev
-description: 前台执行 package.json 中的 dev 脚本，并向整个子进程组转发中断信号
+description: 前台执行 project.dev.run，并向整个子进程组转发中断信号
 ---
 
 # dev
 
-定位项目根后，在根目录下前台执行 `bun run <project.dev.script>`（缺省 `dev`；workspace 项目通常由该脚本拉起前后端，single 项目可自行指定），并把中断信号转发给整个子进程组。
+定位项目根后，在根目录下前台执行 `project.dev.run`（一条命令，经平台 shell；项目没有 `runbook.yml` 时用内建默认 `bun run dev`），并把中断信号转发给整个子进程组。
 
 别名：`d`
 
@@ -18,12 +18,28 @@ runbook d
 
 ## 参数
 
-本命令没有专属 flag，只使用全局 `-c/--cwd` 与 `-V/--verbose`。`-V` 会向 stderr 输出子进程 PID、项目根、脚本名与布局类型。
+本命令没有专属 flag，只使用全局 `-c/--cwd` 与 `-V/--verbose`。`-V` 会向 stderr 输出子进程 PID、项目根、命令与布局类型。
+
+## 配置
+
+```yaml
+project:
+  dev:
+    run: bun run dev        # 只接受一条前台命令，原样交给 sh -c
+```
+
+| 情况 | 行为 |
+|------|------|
+| 有 `runbook.yml` 且写了 `project.dev.run` | 执行该命令 |
+| 有 `runbook.yml` 但缺 `project.dev.run` | 报错，不再猜测 `package.json` 的 `dev` 脚本 |
+| 没有 `runbook.yml` | 使用内建默认 `bun run dev`（零配置 workspace 约定） |
+
+`run` 的值是命令原文，不解析裸词：想跑 `package.json` 的 `dev` 脚本就写 `bun run dev`。
 
 ## 执行流程
 
 1. 从当前目录（或 `-c/--cwd`）向上定位项目根：workspace 布局要求 `package.json` + `apps/web/package.json` + `apps/server/`，single 布局由 `runbook.yml` 的 `project.layout` 声明。
-2. 在根目录前台启动 `bun run <project.dev.script>`（缺省 `dev`），子进程通过 `Setpgid` 置于独立进程组（保留控制终端）。
+2. 读取 `project.dev.run`（恰好一条；写了多条直接报错），在根目录通过平台 shell 前台启动，子进程通过 `Setpgid` 置于独立进程组（保留控制终端）。
 3. 收到 `SIGINT` / `SIGTERM` 时转发给整个进程组；2s 后仍存活则 `SIGKILL` 兜底。
 4. stdout / stderr 与退出码原样透传；被信号终止时返回 `128 + 信号值`（`SIGINT` → `130`）。
 
@@ -39,7 +55,7 @@ runbook -c apps/web dev   # 从子目录向上定位项目根
 
 ## 注意
 
-- 依赖 `bun` 在 `PATH` 中，且项目根 `package.json` 需有 `project.dev.script` 指定的脚本（缺省 `dev`）
+- 命令经由 `sh -c` 执行，命令里的可执行文件（如 `bun`）需在 `PATH` 中；找不到时 shell 会以 127 退出并原样透传
 - Windows 仅保证编译通过，进程组信号转发为 Unix-only
 - 若只需后台启动后端服务，使用 [start](/commands/start)
 

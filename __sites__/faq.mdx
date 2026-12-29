@@ -73,11 +73,11 @@ runbook logs -n 100
 
 ## 如何自定义构建脚本，为什么没有执行构建
 
-在 `runbook.yml` 的 `deploy.build_script` 填写项目实际构建命令（如 `bun run build:prod`、`pnpm build && pnpm build:server`），支持多步 shell 命令；留空或字段缺失则跳过构建，`target: api` 也不会触发构建。远端模式同步的静态产物目录由 `deploy.web_dist` 指定（workspace 缺省 `apps/web/dist`，single 布局 `public`），后端代码由 `deploy.remote.src`（single 缺省 `.`，整仓 rsync）控制。用 `runbook deploy -n` 可确认将要执行的脚本原文。
+在 `runbook.yml` 的 `deploy.run` 填写项目实际的本地预检命令，单条写字符串、多条写列表（每条经 `sh -c` 执行，支持 `&&`、管道）；`run: []` 表示跳过。远端自己的构建命令写在 `deploy.remote.run`，迁移写在 `deploy.remote.migrate`，都在 pull 之后、重启之前执行。用 `runbook deploy -n` 可逐条确认将要执行的命令原文。
 
 ## `-n/--dry-run` 会做哪些检查
 
-`runbook deploy -n` 会完成配置加载、枚举与安全校验、命令依赖预检，并逐行打印版本递增、构建脚本与本机/远端操作计划，但不写文件、不启停服务、不连远端。切换到 `mode: remote` 或改动 `build_script` 后建议先预演一次。
+`runbook deploy -n` 会完成配置加载、枚举与安全校验、命令依赖预检，并逐行打印版本递增、本地命令与本机/远端操作计划（远端多行脚本以 heredoc 展示），但不写文件、不启停服务、不连远端。切换到 `mode: remote` 或改动 `run` / `remote.run` / `remote.migrate` 后建议先预演一次。
 
 ## Windows 支持情况
 

@@ -14,12 +14,10 @@ const (
 	LayoutSingle    = "single"
 )
 
-// Layout describes where the project root, the dev script, the server entry and
-// the runtime files live. Paths are relative to the project root unless stated
-// otherwise.
+// Layout describes where the server entry and the runtime files live. Paths are
+// relative to the project root unless stated otherwise.
 type Layout struct {
 	Kind       string
-	DevScript  string // package.json script run by `runbook dev`
 	StartDir   string // working directory of the server process ("." for single)
 	Entry      string // server entry, relative to StartDir
 	Port       int    // default port for start/deploy
@@ -33,7 +31,6 @@ type Layout struct {
 func DefaultLayout() Layout {
 	return Layout{
 		Kind:       LayoutWorkspace,
-		DevScript:  "dev",
 		StartDir:   ServerDir,
 		Entry:      ServerEntry,
 		Port:       3300,
@@ -49,7 +46,6 @@ func DefaultLayout() Layout {
 func DefaultSingleLayout() Layout {
 	return Layout{
 		Kind:       LayoutSingle,
-		DevScript:  "dev",
 		StartDir:   ".",
 		Entry:      ServerEntry,
 		Port:       3300,
@@ -67,9 +63,6 @@ func (l Layout) Normalize() Layout {
 		def = DefaultSingleLayout()
 	} else {
 		l.Kind = LayoutWorkspace
-	}
-	if l.DevScript == "" {
-		l.DevScript = def.DevScript
 	}
 	if l.StartDir == "" {
 		l.StartDir = def.StartDir

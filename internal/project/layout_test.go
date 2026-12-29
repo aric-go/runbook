@@ -104,7 +104,7 @@ func TestNormalizeHealthPath(t *testing.T) {
 	if l.HealthPath != "/api/health" {
 		t.Fatalf("health path = %q", l.HealthPath)
 	}
-	if l.DevScript != "dev" || l.Entry != ServerEntry {
+	if l.Entry != ServerEntry {
 		t.Fatalf("defaults not applied: %+v", l)
 	}
 }
