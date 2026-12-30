@@ -11,8 +11,7 @@ project:
   dev:
     run: bun run dev                   # 只接受一条前台命令（dev 是前台进程）
   start:
-    dir: apps/server                   # 服务进程工作目录，single 布局填 "."
-    entry: src/index.ts                # 入口，相对 dir
+    entry: src/index.ts                # 入口，相对 layout 决定的目录（workspace: apps/server，single: 项目根）
     port: 3300
     health_path: /health
 

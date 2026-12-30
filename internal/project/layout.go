@@ -74,7 +74,8 @@ func VersionFileAt(root string) string {
 }
 
 // Normalize fills empty fields with the defaults of the layout kind, so a
-// partially specified runbook.yml section is always usable.
+// partially specified runbook.yml section is always usable. StartDir is always
+// taken from the kind: nothing can configure it.
 func (l Layout) Normalize() Layout {
 	def := DefaultLayout()
 	if l.Kind == LayoutSingle {
@@ -82,9 +83,7 @@ func (l Layout) Normalize() Layout {
 	} else {
 		l.Kind = LayoutWorkspace
 	}
-	if l.StartDir == "" {
-		l.StartDir = def.StartDir
-	}
+	l.StartDir = def.StartDir
 	if l.Entry == "" {
 		l.Entry = def.Entry
 	}

@@ -226,7 +226,6 @@ func TestProjectLayoutOverrides(t *testing.T) {
   dev:
     run: bun run serve
   start:
-    dir: .
     entry: app/server.tsx
     port: 3210
     health_path: api/health
@@ -250,6 +249,10 @@ func TestProjectLayoutOverrides(t *testing.T) {
 	}
 	if l.PidFile != filepath.Join(project.RunDir, project.PIDName) || l.LogFile != filepath.Join(project.RunDir, project.LogName) {
 		t.Fatalf("runtime files must stay fixed: %+v", l)
+	}
+	// The working directory is the layout kind, not a key: single means the root.
+	if l.StartDir != "." {
+		t.Fatalf("single layout must start in the project root, got %q", l.StartDir)
 	}
 	// env_file is gone: the dotenv file follows the mode (.env.<mode>), which is
 	// what bun itself loads for NODE_ENV, so nothing is configured or validated.
@@ -402,5 +405,28 @@ func TestValidateCheckRejectsOutOfRange(t *testing.T) {
 	c = ProjectConfig{Project: ProjectSection{Check: &CheckConfig{Run: Commands{"ok", ""}, Smoke: &SmokeConfig{Enabled: boolPtr(true)}}}}
 	if _, err := c.ValidateCheck(); err == nil || !strings.Contains(err.Error(), "project.check.run[2] is empty") {
 		t.Errorf("empty command should fail, got %v", err)
+	}
+}
+
+// project.start.dir is redundant: the layout kind already says where the server
+// runs, so the key is rejected with a hint instead of silently overriding it.
+func TestValidateStartRejectsDir(t *testing.T) {
+	dir := t.TempDir()
+	yml := `project:
+  layout: single
+  dev:
+    run: bun run serve
+  start:
+    dir: apps/server
+    entry: app/server.tsx
+    port: 3210
+    health_path: /health
+`
+	if err := os.WriteFile(filepath.Join(dir, ProjectFileName), []byte(yml), 0644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := LoadProject(dir)
+	if err == nil || !strings.Contains(err.Error(), "project.start.dir") {
+		t.Fatalf("expected project.start.dir to be rejected, got %v", err)
 	}
 }

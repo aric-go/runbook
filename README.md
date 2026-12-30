@@ -30,7 +30,6 @@ project:
   dev:
     run: bun run dev             # runbook dev 执行这一条前台命令
   start:
-    dir: .                       # 服务进程工作目录
     entry: app/server.tsx        # 入口，相对 dir
     port: 3210
     health_path: /api/health
@@ -120,7 +119,7 @@ runbook -c apps/web bump -l patch -p beta -V   # -V 输出诊断到 stderr
 
 ## `start`（别名 `up`）
 
-定位项目根后，在 `project.start.dir` 下后台启动 `bun <project.start.entry>`（单包项目 `dir: .` + `entry: app/server.tsx`）：
+定位项目根后，在 layout 决定的目录下（`workspace` → `apps/server`，`single` → 项目根）后台启动 `bun <project.start.entry>`（单包项目只要 `entry: app/server.tsx`）：
 
 - PID 经临时文件原子写入 `project.start.pid_file`（默认 `.run/server.pid`），stdout/stderr 追加到 `project.start.log_file`（默认 `.run/server.log`）；进程以 `Setsid` 脱离终端。
 - 幂等：若 PID 存活则直接提示已运行；若为陈旧 PID 则清理后启动。

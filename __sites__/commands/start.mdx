@@ -31,7 +31,7 @@ runbook up -P
 
 1. 从当前目录（或 `-c/--cwd`）向上定位项目根，读出 `project.start` 的入口、端口与运行时文件路径。
 2. 若 `project.start.pid_file`（默认 `.run/server.pid`）存在且进程存活，提示已运行并正常返回（幂等）；若为陈旧 PID 则清理后继续。
-3. 在 `project.start.dir` 下启动 `bun <project.start.entry>`，设置 `PORT` 与 `NODE_ENV`，stdout/stderr 追加写入 `.run/server.log`，PID 经临时文件原子写入 `.run/server.pid`。
+3. 在 layout 决定的目录（`workspace` → `apps/server`，`single` → 项目根）下启动 `bun <project.start.entry>`，设置 `PORT` 与 `NODE_ENV`，stdout/stderr 追加写入 `.run/server.log`，PID 经临时文件原子写入 `.run/server.pid`。
 4. 轮询 `http://localhost:<port><health-path>`（间隔 250ms）直到 2xx/3xx 或超时；失败时杀掉子进程、清除 PID、打印日志尾部 20 行并返回错误。
 
 ## 使用示例

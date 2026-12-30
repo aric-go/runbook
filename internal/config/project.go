@@ -87,6 +87,7 @@ var keyHints = map[string]string{
 	"deploy.remote.install_args":   "removed, always bun install --frozen-lockfile",
 	"deploy.remote.bun_registry":   "removed, bun install uses the server default registry",
 	"deploy.local":                 "removed, taken from project.start",
+	"project.start.dir":            "removed, derived from project.layout (single: ., workspace: apps/server)",
 	"project.start.pid_file":       "removed, fixed at .run/server.pid",
 	"project.start.env_file":       "removed, the dotenv file is .env.<mode>",
 	"project.check.smoke.env":      "renamed to project.check.smoke.mode",
@@ -113,8 +114,10 @@ type DevConfig struct {
 	Run Commands `mapstructure:"run"`
 }
 
+// StartConfig is what start cannot derive: the entry inside the layout's server
+// directory, the port and the health path. The working directory comes from the
+// layout kind (single: root, workspace: apps/server), never from config.
 type StartConfig struct {
-	Dir        string `mapstructure:"dir"`
 	Entry      string `mapstructure:"entry"`
 	Port       int    `mapstructure:"port"`
 	HealthPath string `mapstructure:"health_path"`
@@ -214,9 +217,6 @@ func (c ProjectConfig) Layout() project.Layout {
 		l = project.DefaultSingleLayout()
 	}
 	l.Kind = kind
-	if s := c.Project.Start.Dir; s != "" {
-		l.StartDir = s
-	}
 	if s := c.Project.Start.Entry; s != "" {
 		l.Entry = s
 	}

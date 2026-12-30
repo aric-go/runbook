@@ -44,7 +44,7 @@ just windows-build     # dist/runbook-windows-amd64.exe
 |------|------|
 | 版本号来源 | `bump` 所在目录（或 `-c/--cwd`）的 `package.json` 顶层 `version` |
 | 项目根（服务命令） | 从当前目录向上查找：同时含 `package.json`、`apps/web/package.json`、`apps/server/` 的目录（workspace 布局），或含 `package.json` 且 `runbook.yml` 声明 `project.layout: single` 的目录 |
-| 后端启动 | 默认在 `apps/server` 下执行 `bun src/index.ts`；single 布局取 `project.start.dir` / `project.start.entry` |
+| 后端启动 | 工作目录由 layout 决定（`workspace` → `apps/server`，`single` → 项目根）；入口取 `project.start.entry` |
 | 端口与健康检查 | 默认 `3300` 与 `/health`，可由 `project.start.port` / `project.start.health_path` 覆盖 |
 | 运行时文件 | `project.start.pid_file` / `project.start.log_file`，默认 `.run/server.pid`、`.run/server.log` |
 

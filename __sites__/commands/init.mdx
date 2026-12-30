@@ -32,7 +32,7 @@ runbook i -f
 
 模板提供 `project:` 段（`layout`、`dev.run`、`start.*`、`check.run` + `check.smoke`）与 `deploy:` 段的本机最小配置（`mode: local`、`level: patch`、`bump`、`run`），远端示例只给 `host` / `app_dir` / `service` / `run` 四个字段并以注释列出；文件不含 `version` 字段。
 
-模板开头的注释写明了配置的唯一约定：凡是要执行命令的地方字段名都是 `run`，值是命令或命令列表，原样交给平台 shell；没有裸词解析、没有兼容层、未知字段报错。单包项目把 `project.layout` 改成 `single`、`start.dir` 改成 `.`、`start.entry` 指向真实入口即可；本地预检命令按项目实际情况填进 `deploy.run`，`[]` 表示跳过。
+模板开头的注释写明了配置的唯一约定：凡是要执行命令的地方字段名都是 `run`，值是命令或命令列表，原样交给平台 shell；没有裸词解析、没有兼容层、未知字段报错。单包项目把 `project.layout` 改成 `single`、`start.entry` 指向真实入口即可（工作目录自动变成项目根）；本地预检命令按项目实际情况填进 `deploy.run`，`[]` 表示跳过。
 
 ## 使用示例
 

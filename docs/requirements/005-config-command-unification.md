@@ -103,7 +103,6 @@ project:
   dev:
     run: bun run dev
   start:
-    dir: .
     entry: app/server.tsx
     port: 3210
     health_path: /api/health
