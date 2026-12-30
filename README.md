@@ -2,7 +2,7 @@
 
 > Reusable Go CLI for project tasks, releases, and daemon lifecycle.
 
-单二进制的 Go CLI，用约定收敛跨项目重复的任务命令。`bump` / `dev` / `start` / `down` / `logs` / `ps` 在没有配置时按 Bun workspace 约定零配置可用；项目根出现 `runbook.yml` 后，按其中的 `project:` / `deploy:` 段工作（随项目进 git，不读部署环境变量），`check` 要跑的命令也来自这里的 `project.check`。
+单二进制的 Go CLI，用约定收敛跨项目重复的任务命令。`bump` / `dev` / `start` / `down` / `logs` / `ps` 在没有配置时按 Bun workspace 约定零配置可用；项目根出现 `runbook.yml` 后，按其中的 `project:` / `deploy:` 段工作（随项目进 git，不读部署环境变量）。
 
 ## 安装
 
@@ -15,7 +15,7 @@ just macos-build
 
 ## 项目布局
 
-`dev` / `start` / `down` / `logs` / `ps` / `check` / `deploy` 都从当前目录（或 `-c/--cwd`）向上定位项目根，再按布局决定入口与运行文件。两种布局：
+`dev` / `start` / `down` / `logs` / `ps` / `deploy` 都从当前目录（或 `-c/--cwd`）向上定位项目根，再按布局决定入口与运行文件。两种布局：
 
 | 布局 | 判定方式 | 默认入口 |
 | --- | --- | --- |
@@ -54,10 +54,10 @@ deploy:
 
 - 每条命令原文交给平台 shell（`sh -c`；Windows 为 `cmd /C`），支持 `&&`、管道、多步命令。
 - **没有裸词解析**：不会把 `dev` 猜成 `package.json` 的 `dev` 脚本，要跑它就得写 `bun run dev`。
-- **没有兼容层**：旧字段名（`project.dev.script` / `project.check.steps` / `deploy.build_script` / `deploy.remote.build_script` / `deploy.remote.migrate_script`）已删除，出现即报错并提示新名字。
+- **没有兼容层**：旧字段名（`project.dev.script` / `deploy.build_script` / `deploy.remote.build_script` / `deploy.remote.migrate_script`）已删除，出现即报错并提示新名字；整段被去掉的 `project.check` 同样报错。
 - **未知字段直接报错**：写错字段名不会静默沿用旧行为。
-- **行为开关必须显式写**：`deploy.bump`、`project.check.smoke.enabled` 不给默认值；纯参数（`timeout` / `port` / `install_args`）保留默认并由模板写明。
-- `project.dev.run` 必须恰好一条（dev 是前台进程）；`deploy.run` / `deploy.remote.run` / `deploy.remote.exclude` / `project.check.run` 可以是空列表（跳过）。
+- **行为开关必须显式写**：`deploy.bump` 不给默认值；纯参数（`timeout` / `port` / `install_args`）保留默认并由模板写明。
+- `project.dev.run` 必须恰好一条（dev 是前台进程）；`deploy.run` / `deploy.remote.run` / `deploy.remote.exclude` 可以是空列表（跳过）。
 
 ## `dev`（别名 `d`）
 
@@ -192,46 +192,6 @@ runbook ps -p 3300        # 探测别的端口
 | `-p, --port <int>` | 要探测的端口，默认取 `project.start.port` |
 | `--json` | 输出机器可读 JSON（`state` / `port_state` 等） |
 
-## `check`（别名 `ch`）
-
-读 `runbook.yml` 的 `project.check`，先跑 `run` 再按 `smoke` 做一次隔离的冒烟：
-
-- `run` 在项目根通过平台 shell 顺序执行，stdout/stderr 直通，任一条非零退出立即中止并报告失败位置。
-- `smoke.enabled: true` 时用 `.run/check.pid` 起入口，**不碰 `project.start.pid_file`**；端口默认由内核分配（`port: 0`），因此 `just dev` 或后台服务正在运行时既不会被杀，也不会把自己的健康响应当成本次 smoke 通过。`proc.Start` 内建的健康轮询成功即通过，不需要额外 `curl`。
-- 收尾用 2s 宽限期优雅停止（`-V` 才显示强制 kill 的诊断）。smoke 不写日志文件：这个进程只活几秒，输出直接打在终端上，失败原因当场可见。
-
-```yaml
-project:
-  start:
-    entry: app/server.tsx
-    port: 3210
-    health_path: /api/health
-  check:
-    run:                          # 顺序执行，失败即停
-      - bunx tsc --noEmit
-      - bun run css:build
-    smoke:                        # 行为开关，必须显式写
-      enabled: true               # false = 只跑 run
-      mode: production            # 决定 NODE_ENV 与 .env.<mode>
-      port: 0                     # 0 = 自动挑空闲端口
-      timeout: 20s
-```
-
-```sh
-runbook check              # run + smoke
-runbook ch --no-smoke      # 只跑 run（等价原来的 just typecheck css-build）
-runbook check -n           # 只看计划
-runbook check -e development   # 本机没有 .env.production 时退让（flag 优先于配置）
-```
-
-| Flag | 说明 |
-| --- | --- |
-| `--no-smoke` | 只跑 `run`，跳过 smoke |
-| `-p, --port <int>` | smoke 端口，`0` 表示自动分配（默认取 `project.check.smoke.port`） |
-| `-m, --mode <name>` | smoke 的模式，默认取 `project.check.smoke.mode`（`production`） |
-| `-t, --timeout <dur>` | smoke 健康检查预算，默认取 `project.check.smoke.timeout`（`20s`） |
-| `-n, --dry-run` | 只打印步骤与 smoke 计划 |
-
 ## `init`（别名 `i`）
 
 从内嵌模板 `internal/config/assets/runbook.yml.tpl` 在项目根生成 `runbook.yml`；尚未识别出项目根时写入当前目录（方便单包项目第一次落地）：
@@ -241,7 +201,7 @@ runbook init          # 生成 runbook.yml；已存在时报错
 runbook i -f          # 覆盖已存在的文件
 ```
 
-生成文件按子命令分段：`project:`（`layout` / `dev.run` / `start` / `check.run` + `check.smoke`）与 `deploy:`（`bump` / `run` / `local: {}`，远端示例以注释给出 `host` / `app_dir` / `service` / `exclude` / `run`），不含 `version` 字段；文件随项目进 git，只放非敏感配置，凭据留在被 gitignore 的 `.env.production`。
+生成文件按子命令分段：`project:`（`layout` / `dev.run` / `start`）与 `deploy:`（`bump` / `run` / `local: {}`，远端示例以注释给出 `host` / `app_dir` / `service` / `exclude` / `run`），不含 `version` 字段；文件随项目进 git，只放非敏感配置，凭据留在被 gitignore 的 `.env.production`。
 
 | Flag | 说明 |
 | --- | --- |

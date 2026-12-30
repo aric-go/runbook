@@ -5,12 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"runbook/internal/project"
 )
-
-func boolPtr(v bool) *bool { return &v }
 
 func TestInitTemplateIsValidLocalConfig(t *testing.T) {
 	tpl, err := InitTemplate()
@@ -48,13 +45,6 @@ func TestInitTemplateIsValidLocalConfig(t *testing.T) {
 	if cmd, err := cfg.DevRun(); err != nil || cmd != "bun run dev" {
 		t.Fatalf("DevRun = %q, %v", cmd, err)
 	}
-	check, err := cfg.ValidateCheck()
-	if err != nil {
-		t.Fatalf("ValidateCheck: %v", err)
-	}
-	if check.Smoke == nil || check.Smoke.Enabled == nil || !*check.Smoke.Enabled {
-		t.Fatalf("template smoke should be enabled: %+v", check.Smoke)
-	}
 }
 
 func TestLoadProjectRunAcceptsStringAndList(t *testing.T) {
@@ -62,16 +52,12 @@ func TestLoadProjectRunAcceptsStringAndList(t *testing.T) {
 	yml := `project:
   dev:
     run: bun run dev
-  check:
-    run:
-      - bunx tsc --noEmit
-      - bun run css:build
-    smoke:
-      enabled: false
 deploy:
   bump: none
   local: {}
-  run: pnpm build && pnpm build:server
+  run:
+    - pnpm build
+    - pnpm build:server
 `
 	if err := os.WriteFile(filepath.Join(dir, ProjectFileName), []byte(yml), 0644); err != nil {
 		t.Fatal(err)
@@ -83,19 +69,12 @@ deploy:
 	if cmd, err := loaded.DevRun(); err != nil || cmd != "bun run dev" {
 		t.Fatalf("DevRun = %q, %v", cmd, err)
 	}
-	check, err := loaded.ValidateCheck()
-	if err != nil {
-		t.Fatalf("ValidateCheck: %v", err)
-	}
-	if len(check.Run) != 2 || check.Run[1] != "bun run css:build" {
-		t.Fatalf("check.run = %v", check.Run)
-	}
 	got, err := loaded.ValidateDeploy(project.DefaultSingleLayout())
 	if err != nil {
 		t.Fatalf("ValidateDeploy: %v", err)
 	}
-	if len(got.Run) != 1 || got.Run[0] != "pnpm build && pnpm build:server" {
-		t.Fatalf("deploy.run = %v (a single string must stay one command)", got.Run)
+	if len(got.Run) != 2 || got.Run[0] != "pnpm build" || got.Run[1] != "pnpm build:server" {
+		t.Fatalf("deploy.run = %v", got.Run)
 	}
 	if got.Bump != "none" || got.Target != "local" {
 		t.Fatalf("bump should stay none and target local: %+v", got)
@@ -126,7 +105,7 @@ func TestLoadProjectRejectsUnknownKeys(t *testing.T) {
 func TestLoadProjectRejectsWrongValueShape(t *testing.T) {
 	dir := t.TempDir()
 	yml := `project:
-  check:
+  dev:
     run:
       - 42
 `
@@ -434,72 +413,6 @@ func TestValidateDeployLocalNeedsNoEnvFile(t *testing.T) {
 		if _, err := c.ValidateDeploy(layout); err != nil {
 			t.Fatalf("%s layout: %v", layout.Kind, err)
 		}
-	}
-}
-
-func TestValidateCheckRequiresSection(t *testing.T) {
-	var c ProjectConfig
-	if _, err := c.ValidateCheck(); err == nil || !strings.Contains(err.Error(), "project.check is missing") {
-		t.Fatalf("missing section should fail, got %v", err)
-	}
-	noSmoke := ProjectConfig{Project: ProjectSection{Check: &CheckConfig{}}}
-	if _, err := noSmoke.ValidateCheck(); err == nil || !strings.Contains(err.Error(), "project.check.smoke must be set") {
-		t.Fatalf("missing smoke should fail, got %v", err)
-	}
-	noEnabled := ProjectConfig{Project: ProjectSection{Check: &CheckConfig{Smoke: &SmokeConfig{}}}}
-	if _, err := noEnabled.ValidateCheck(); err == nil || !strings.Contains(err.Error(), "smoke.enabled must be set") {
-		t.Fatalf("missing smoke.enabled should fail, got %v", err)
-	}
-}
-
-func TestValidateCheckDefaults(t *testing.T) {
-	c := ProjectConfig{Project: ProjectSection{Check: &CheckConfig{Smoke: &SmokeConfig{Enabled: boolPtr(true)}}}}
-	got, err := c.ValidateCheck()
-	if err != nil {
-		t.Fatalf("ValidateCheck: %v", err)
-	}
-	if got.Smoke.Mode != "production" || got.Smoke.Port != 0 || got.Smoke.Timeout != 20*time.Second {
-		t.Fatalf("unexpected defaults: %+v", got.Smoke)
-	}
-	if len(got.Run) != 0 {
-		t.Fatalf("run should default to empty, got %v", got.Run)
-	}
-}
-
-func TestValidateCheckKeepsOverrides(t *testing.T) {
-	c := ProjectConfig{Project: ProjectSection{Check: &CheckConfig{
-		Run: Commands{"  bunx tsc --noEmit  ", "bun run css:build"},
-		Smoke: &SmokeConfig{
-			Enabled: boolPtr(false),
-			Mode:    "development",
-			Port:    3210,
-			Timeout: 5 * time.Second,
-		},
-	}}}
-	got, err := c.ValidateCheck()
-	if err != nil {
-		t.Fatalf("ValidateCheck: %v", err)
-	}
-	if len(got.Run) != 2 || got.Run[0] != "bunx tsc --noEmit" || got.Run[1] != "bun run css:build" {
-		t.Fatalf("run not trimmed: %v", got.Run)
-	}
-	if *got.Smoke.Enabled || got.Smoke.Mode != "development" || got.Smoke.Port != 3210 || got.Smoke.Timeout != 5*time.Second {
-		t.Fatalf("overrides lost: %+v", got.Smoke)
-	}
-}
-
-func TestValidateCheckRejectsOutOfRange(t *testing.T) {
-	c := ProjectConfig{Project: ProjectSection{Check: &CheckConfig{Smoke: &SmokeConfig{Enabled: boolPtr(true), Port: 70000}}}}
-	if _, err := c.ValidateCheck(); err == nil {
-		t.Error("port above 65535 should fail")
-	}
-	c = ProjectConfig{Project: ProjectSection{Check: &CheckConfig{Smoke: &SmokeConfig{Enabled: boolPtr(true), Timeout: -time.Second}}}}
-	if _, err := c.ValidateCheck(); err == nil {
-		t.Error("negative timeout should fail")
-	}
-	c = ProjectConfig{Project: ProjectSection{Check: &CheckConfig{Run: Commands{"ok", ""}, Smoke: &SmokeConfig{Enabled: boolPtr(true)}}}}
-	if _, err := c.ValidateCheck(); err == nil || !strings.Contains(err.Error(), "project.check.run[2] is empty") {
-		t.Errorf("empty command should fail, got %v", err)
 	}
 }
 

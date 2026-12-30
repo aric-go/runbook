@@ -67,25 +67,6 @@ commands:
       --json prints the same data machine-readable for scripts and CI.
     port: "Port to probe (default: project.start.port)"
     json: "Print machine-readable JSON"
-  check:
-    short: "Run the project check commands and one isolated smoke test"
-    long: |
-      Read project.check from runbook.yml and run it in order. Every project.check.run
-      entry goes through the platform shell in the project root; the run stops at the
-      first failure. project.check.smoke starts the production entry once on a throwaway
-      port with its own pid file (.run/check.pid, no log: output goes to the
-      terminal), waits for
-      project.start.health_path to answer and stops it again. It never touches
-      project.start.pid_file, so a running dev or background server is neither killed
-      nor mistaken for the smoke instance. smoke.enabled: false skips the whole phase;
-      varying its mode/port/timeout needs no flags at all. smoke.port: 0 asks the kernel
-      for a free port, set a fixed port to exercise port-dependent code.
-    no_smoke: "Run only project.check.run, skip the smoke phase"
-    port: "Smoke port, 0 picks a free port (default: project.check.smoke.port)"
-    mode: "Mode for the smoke process: sets NODE_ENV and picks .env.<mode> (default: project.check.smoke.mode, production)"
-    timeout: "Smoke health check budget (default: project.check.smoke.timeout, 20s)"
-    dry_run: "Print the commands and smoke plan without running anything"
-    dry_run_notice: "dry-run: no changes will be made"
   dev:
     short: "Run project.dev.run in the foreground"
     long: |
@@ -100,7 +81,7 @@ commands:
     long: |
       Write the embedded runbook.yml template to the project root (falling back to the
       working directory when no project root is detected yet). The template documents the
-      project section (layout, dev run, start entry, check run + smoke) and the deploy section.
+      project section (layout, dev run, start entry) and the deploy section.
       Refuses to overwrite an existing file unless --force is given.
       The generated file is tracked in git and holds non-sensitive settings only.
     force: "Overwrite an existing runbook.yml"

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"runbook/internal/config"
@@ -45,10 +46,17 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(newDevCmd())
 	root.AddCommand(newLogsCmd())
 	root.AddCommand(newPsCmd())
-	root.AddCommand(newCheckCmd())
 	root.AddCommand(newInitCmd())
 	root.AddCommand(newDeployCmd())
 	return root
+}
+
+// rel shortens an absolute path under root for display.
+func rel(root, path string) string {
+	if r, err := filepath.Rel(root, path); err == nil && !strings.HasPrefix(r, "..") {
+		return r
+	}
+	return path
 }
 
 // aliasUsageTemplate appends "[alias: ...]" to each command line in Cobra's

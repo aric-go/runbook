@@ -5,7 +5,7 @@
 # shell（sh -c / cmd /C）执行；列表按顺序执行、失败即停。没有裸词解析，没有
 # package.json script 推断，未知字段一律报错。
 
-## 布局：dev / start / down / logs / check / deploy 按这里定位根目录与入口
+## 布局：dev / start / down / logs / ps / deploy 按这里定位根目录与入口
 project:
   layout: workspace                    # workspace（apps/web + apps/server）| single（单包项目）
   dev:
@@ -14,17 +14,6 @@ project:
     entry: src/index.ts                # 入口，相对 layout 决定的目录（workspace: apps/server，single: 项目根）
     port: 3300
     health_path: /health
-
-  # `runbook check`：先顺序跑 run，再按 smoke 起一次生产入口探 health_path 后停掉。
-  # smoke 用独立的 .run/check.pid（不写日志，输出直接到终端），默认自动挑空闲端口，不会碰
-  # 正在运行的 start 进程，也不会误杀它。
-  check:
-    run: []                            # 例如 ["bunx tsc --noEmit", "bun run css:build"]
-    smoke:                             # 是否做冒烟是行为开关，必须显式写
-      enabled: true                    # false = 只跑 run
-      mode: production                 # NODE_ENV 与 .env.<mode> 都由它决定（Vite 那套）
-      port: 0                          # 0 = 自动分配空闲端口；写死端口用于验证端口相关代码
-      timeout: 20s                     # 健康检查总预算
 
 deploy:
   bump: patch                          # patch | minor | major | none（none = 不递增版本）

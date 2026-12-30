@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"time"
 
 	"runbook/internal/project"
 
@@ -73,7 +72,9 @@ func commandsDecodeHook() mapstructure.DecodeHookFunc {
 // bare unknown-key error. There is no compatibility layer: old names are gone.
 var keyHints = map[string]string{
 	"project.dev.script":           "renamed to project.dev.run",
-	"project.check.steps":          "renamed to project.check.run",
+	"project.check":                "removed, runbook no longer runs project checks",
+	"project.check.run":            "removed, runbook no longer runs project checks",
+	"project.check.smoke":          "removed, runbook no longer runs project checks",
 	"deploy.build_script":          "renamed to deploy.run",
 	"deploy.remote.build_script":   "renamed to deploy.remote.run",
 	"deploy.remote.migrate_script": "removed, deploy does not run migrations",
@@ -93,7 +94,6 @@ var keyHints = map[string]string{
 	"project.start.dir":            "removed, derived from project.layout (single: ., workspace: apps/server)",
 	"project.start.pid_file":       "removed, fixed at .run/server.pid",
 	"project.start.env_file":       "removed, the dotenv file is .env.<mode>",
-	"project.check.smoke.env":      "renamed to project.check.smoke.mode",
 	"project.start.log_file":       "removed, fixed at .run/server.log",
 	"deploy.version_file":          "removed, derived from project.layout (package.json or apps/server/package.json)",
 }
@@ -109,13 +109,12 @@ type ProjectConfig struct {
 	remoteSet bool
 }
 
-// ProjectSection declares the layout and the commands used by dev/check.
+// ProjectSection declares the layout and the commands used by dev/start.
 // Missing sections keep the layout defaults of the layout kind.
 type ProjectSection struct {
-	Layout string       `mapstructure:"layout"`
-	Dev    DevConfig    `mapstructure:"dev"`
-	Start  StartConfig  `mapstructure:"start"`
-	Check  *CheckConfig `mapstructure:"check"`
+	Layout string      `mapstructure:"layout"`
+	Dev    DevConfig   `mapstructure:"dev"`
+	Start  StartConfig `mapstructure:"start"`
 }
 
 type DevConfig struct {
@@ -131,21 +130,6 @@ type StartConfig struct {
 	HealthPath string `mapstructure:"health_path"`
 }
 
-// CheckConfig mirrors the project.check section read by `runbook check`.
-type CheckConfig struct {
-	Run   Commands     `mapstructure:"run"`
-	Smoke *SmokeConfig `mapstructure:"smoke"`
-}
-
-// SmokeConfig is the "start the service once and probe its health" step of
-// check. Whether it runs is a behaviour switch, so enabled must be written.
-type SmokeConfig struct {
-	Enabled *bool         `mapstructure:"enabled"`
-	Mode    string        `mapstructure:"mode"`
-	Port    int           `mapstructure:"port"`
-	Timeout time.Duration `mapstructure:"timeout"`
-}
-
 // DevRun returns the single foreground command used by `runbook dev`.
 func (c ProjectConfig) DevRun() (string, error) {
 	cmds, err := normalizeCommands("project.dev.run", c.Project.Dev.Run)
@@ -159,40 +143,6 @@ func (c ProjectConfig) DevRun() (string, error) {
 		return cmds[0], nil
 	}
 	return "", fmt.Errorf("project.dev.run has %d commands, dev runs exactly one foreground command", len(cmds))
-}
-
-// ValidateCheck returns a check config that is safe to execute.
-func (c ProjectConfig) ValidateCheck() (CheckConfig, error) {
-	if c.Project.Check == nil {
-		return CheckConfig{}, fmt.Errorf("project.check is missing (see the runbook init template)")
-	}
-	cfg := *c.Project.Check
-	run, err := normalizeCommands("project.check.run", cfg.Run)
-	if err != nil {
-		return cfg, err
-	}
-	cfg.Run = run
-	if cfg.Smoke == nil {
-		return cfg, fmt.Errorf("project.check.smoke must be set: enabled/env/port/timeout (enabled: false skips the service probe)")
-	}
-	smoke := *cfg.Smoke
-	if smoke.Enabled == nil {
-		return cfg, fmt.Errorf("project.check.smoke.enabled must be set to true or false")
-	}
-	if smoke.Mode == "" {
-		smoke.Mode = "production"
-	}
-	if smoke.Timeout == 0 {
-		smoke.Timeout = 20 * time.Second
-	}
-	if smoke.Port < 0 || smoke.Port > 65535 {
-		return cfg, fmt.Errorf("project.check.smoke.port must be between 0 (auto) and 65535")
-	}
-	if smoke.Timeout < 0 {
-		return cfg, fmt.Errorf("project.check.smoke.timeout must be positive")
-	}
-	cfg.Smoke = &smoke
-	return cfg, nil
 }
 
 // DeployConfig mirrors the deploy section. Local restarts the service on this
