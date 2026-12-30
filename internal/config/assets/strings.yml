@@ -80,10 +80,8 @@ commands:
     short: "Generate runbook.yml in the project root"
     long: |
       Write the embedded runbook.yml template to the project root (falling back to the
-      working directory when no project root is detected yet). The template spells out every
-      supported field: project (layout, dev.run, start entry/port/health_path) and deploy
-      (bump, run, and either the local target or the commented remote target with
-      host/app_dir/service/exclude/run).
+      working directory when no project root is detected yet). The template documents the
+      project section (layout, dev run, start entry) and the deploy section.
       Refuses to overwrite an existing file unless --force is given.
       The generated file is tracked in git and holds non-sensitive settings only.
     force: "Overwrite an existing runbook.yml"

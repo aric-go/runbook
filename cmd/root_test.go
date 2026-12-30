@@ -22,8 +22,11 @@ func TestRootVersionOutput(t *testing.T) {
 	if err := root.Execute(); err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
-	if !strings.Contains(buf.String(), "1.0.0") {
-		t.Errorf("version output should contain '1.0.0', got: %q", buf.String())
+	// Compare against the compiled version instead of a literal, so a release
+	// bump does not break the test.
+	want := "runbook version " + version
+	if strings.TrimSpace(buf.String()) != want {
+		t.Errorf("version output = %q, want %q", buf.String(), want)
 	}
 }
 

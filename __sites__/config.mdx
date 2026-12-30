@@ -1,0 +1,152 @@
+---
+title: 配置参考
+description: runbook.yml 的全部字段、默认值与校验规则
+---
+
+# 配置参考
+
+`runbook.yml` 放在项目根，随项目进 git，只放非敏感配置；凭据留在被 gitignore 的 `.env.<mode>`（如 `.env.production`）。`runbook init` 只生成一份可直接运行的最小本机配置，本页是它的完整参照——**runbook 认识的字段只有下面这些，没有别的配置位**。
+
+三条贯穿全文的约定：
+
+- **未声明回落到默认值**：`layout`、`start.entry` 等按布局取默认；`deploy.bump` 例外，必须显式写。
+- **写错字段名直接报错**：未知键会列出名称；已删除的旧键还会给出改法（如 `deploy.level` → "renamed to deploy.bump"）。
+- **执行命令只有 `run` 一种写法**：值是「一条命令」或「命令列表」，每条原样交给平台 shell（`sh -c`；Windows 为 `cmd /C`），列表按顺序执行、失败即停；没有裸词解析，也不会去 `package.json` 里找同名 script。
+
+## 完整示例
+
+下面这份把每个字段都写出来了（`remote:` 以注释给出，因为 local 与 remote 互斥，只能启用一个）：
+
+```yaml
+# runbook.yml —— 项目级配置（随项目进 git，只放非敏感配置）
+# 凭据放 .env.<mode>（如 .env.production），那些文件被 gitignore。
+
+## project：dev / start / down / logs / ps / deploy 都按这里定位根目录、入口与运行文件
+project:
+  # workspace（缺省）：多包项目，目录含 package.json + apps/web/package.json + apps/server/；
+  #                    服务目录 apps/server，默认入口 src/index.ts，PID 与日志在 .run/
+  # single：单包项目，目录只含 package.json；服务目录就是项目根，入口由 start.entry 决定
+  layout: workspace
+
+  # runbook dev（别名 d）：前台执行的唯一一条命令，必须恰好一条（dev 是前台进程）
+  dev:
+    run: bun run dev
+
+  # runbook start（别名 up）：在布局决定的目录下跑 bun <entry>，起来后探 health_path
+  start:
+    entry: src/index.ts    # 相对布局目录（workspace: apps/server，single: 项目根），单包项目写 app/server.tsx
+    port: 3300
+    health_path: /health
+
+## deploy：校验干净树 → 在本机构建 → 递增版本 → 发到声明的目标 → 重启 → 探 health_path
+deploy:
+  # 版本递增行为，必须显式写：patch | minor | major | none（none = 不递增）
+  # 递增的文件按布局推导（workspace: apps/server/package.json，single: package.json）
+  bump: patch
+
+  # 本机构建 / 预检，两个目标都会执行；CSS、JS、类型检查等所有打包都发生在这台机器
+  # 可以是一条命令，也可以是命令列表；空列表 [] 表示跳过
+  run: []
+  # run:
+  #   - bun run css:build
+  #   - bun run js:build
+
+  # 目标就是这里声明的段，两者互斥，只能保留一个：
+  #   local  —— 在本机重启服务；不需要任何别的输入（端口、健康路径取 project.start）
+  #   remote —— 把整棵树 rsync 到服务器；服务器上没有 git，也不打包
+  local: {}
+
+  # remote:
+  #   host: prod                       # ssh 别名（~/.ssh/config 里的 Host）
+  #   app_dir: /srv/my-app             # 服务器上的目录，不存在就 mkdir -p，内容会被覆盖成这棵树
+  #   service: my-app-api              # systemd unit 名
+  #   exclude: []                      # 在固定排除规则之外追加的 rsync exclude，如 docs/、*.log
+  #   run: []                          # 同步之后、重启之前逐条执行（迁移放这里，失败即中止、不重启）
+```
+
+## `project` 段
+
+| 字段 | 类型 | 默认值 | 说明 |
+|------|------|--------|------|
+| `layout` | `workspace` \| `single` | `workspace` | 决定服务目录、默认入口与升版本的文件 |
+| `dev.run` | 命令 \| 命令列表 | 无（项目无 `runbook.yml` 时用内建 `bun run dev`） | `runbook dev` 前台执行的命令，**必须恰好一条**，多条报错 |
+| `start.entry` | 字符串 | `src/index.ts` | 入口文件，相对布局目录；单包项目通常写 `app/server.tsx` |
+| `start.port` | 整数 | `3300` | 端口，1–65535；`start`、`ps`、`deploy` 都读它 |
+| `start.health_path` | 字符串 | `/health` | 健康检查路径，必须以 `/` 开头且不含空白、引号 |
+
+两种布局的差别：
+
+| 布局 | 判定 | 服务目录 | 默认入口 | 升版本的文件 |
+|------|------|----------|----------|--------------|
+| `workspace` | 目录含 `package.json` + `apps/web/package.json` + `apps/server/` | `apps/server` | `src/index.ts` | `apps/server/package.json` |
+| `single` | 目录含 `package.json`，且 `runbook.yml` 声明 `layout: single` | 项目根 | 由 `start.entry` 定 | `package.json` |
+
+未声明的 `start.*` 按布局取默认值；`start`、`ps` 的 `-p/--port`、`-H/--health-path` 等 flag 仍可临时覆盖。
+
+## `deploy` 段
+
+| 字段 | 类型 | 默认值 | 说明 |
+|------|------|--------|------|
+| `bump` | `patch` \| `minor` \| `major` \| `none` | **无，必须显式写** | 部署时递增的级别；可被 `runbook deploy <level>` 位置参数覆盖 |
+| `run` | 命令 \| 命令列表 | `[]`（跳过） | 本机构建 / 预检，两个目标都执行；所有打包都发生在这台机器 |
+| `local` | 空映射 `{}` | — | 声明即表示「部署到本机」，不需要别的输入 |
+| `remote` | 映射 | — | 声明即表示「部署到服务器」，与 `local` 互斥 |
+
+`remote` 的字段：
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `host` | 字符串 | 是 | ssh 别名；禁止空白、引号与 shell 元字符 |
+| `app_dir` | 字符串 | 是 | 服务器上的绝对目录，不存在就 `mkdir -p`，内容会被这棵树覆盖 |
+| `service` | 字符串 | 是 | systemd unit 名 |
+| `exclude` | `[]` 或字符串列表 | 否 | 固定排除规则之外追加的 rsync exclude；不能是绝对路径、不能含 `..` |
+| `run` | 命令 \| 命令列表 | `[]`（跳过） | 同步之后、重启之前逐条执行，失败即中止、不重启 |
+
+目标由声明哪一段决定：`local` 与 `remote` 都不声明、或同时声明都报错。切换成服务器部署时，把 `local: {}` 注释掉，展开 `remote`：
+
+```yaml
+deploy:
+  bump: patch
+  run: [bun run css:build, bun run js:build]
+  # local: {}
+  remote:
+    host: prod
+    app_dir: /srv/my-app
+    service: my-app-api
+    exclude: [docs/]
+    run:
+      - bun db/migrate.ts
+```
+
+## 推导项（不可配置）
+
+这些值由布局或固定行为决定，写进 `runbook.yml` 反而会报 unknown keys：
+
+| 项 | 来源 |
+|----|------|
+| PID 文件 / 日志文件 | 固定 `.run/server.pid`、`.run/server.log`（相对服务目录） |
+| 子进程的 `NODE_ENV` / `PORT` | `start -m/--mode`（默认 `development`）与 `project.start.port`；`deploy` 固定 `production`。`.env.<mode>` 由 Bun 自己加载，runbook 不读也不校验 |
+| 升版本的文件 | 由 `layout` 推导（见上表） |
+| 服务器安装依赖 | 固定 `bun install --frozen-lockfile` |
+| rsync 固定排除 | `.git/` `node_modules/` `storage/` `.run/` `tmp/` `.env*` `.DS_Store` |
+| 健康检查预算 | `start` / `deploy.local` 10s，`deploy.remote` 30s |
+| 服务器目录 / 端口 / 健康路径 | 目录来自 `remote.app_dir`，端口与健康路径来自 `project.start` |
+
+## 校验时机
+
+`dev` / `start` / `down` / `logs` / `ps` 读 `project` 段；`deploy` 读全量配置，并在产生副作用前一次性校验：
+
+1. `runbook.yml` 存在且可解析，未知字段（含已删字段）直接报错；
+2. `project.dev.run` 恰好一条；`deploy.run` / `remote.run` / `remote.exclude` 的条目不能是空字符串；
+3. `deploy.bump` ∈ `patch` / `minor` / `major` / `none`；
+4. `local` 与 `remote` 恰好声明一个；`remote` 的三个必填项非空且无 shell 元字符；
+5. `project.start.port` ∈ 1–65535，`health_path` 以 `/` 开头。
+
+`runbook deploy -n` 只做这份校验并打印计划，不触碰文件与远端。
+
+## 相关
+
+- [init · 生成配置](/commands/init)
+- [deploy · 构建与发布](/commands/deploy)
+- [start · 后台启动](/commands/start)
+- [常见问题](/faq)

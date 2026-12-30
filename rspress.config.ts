@@ -46,6 +46,7 @@ export default defineConfig({
     nav: [
       { text: '指南', link: '/' },
       { text: '快速开始', link: '/quick-start' },
+      { text: '配置参考', link: '/config' },
       {
         text: '命令',
         items: [
@@ -64,6 +65,8 @@ export default defineConfig({
         { sectionHeaderText: '开始' },
         { text: '介绍', link: '/' },
         { text: '快速开始', link: '/quick-start' },
+        { sectionHeaderText: '配置' },
+        { text: '配置参考', link: '/config' },
         { sectionHeaderText: '命令参考' },
         { text: '总览', link: '/commands/' },
         ...commandGroups.map((group) => ({
