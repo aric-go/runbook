@@ -201,7 +201,12 @@ runbook init          # 生成 runbook.yml；已存在时报错
 runbook i -f          # 覆盖已存在的文件
 ```
 
-生成文件按子命令分段：`project:`（`layout` / `dev.run` / `start`）与 `deploy:`（`bump` / `run` / `local: {}`，远端示例以注释给出 `host` / `app_dir` / `service` / `exclude` / `run`），不含 `version` 字段；文件随项目进 git，只放非敏感配置，凭据留在被 gitignore 的 `.env.production`。
+生成的是一份写全所有字段的自解释模板，逐项注明默认值与可选值：
+
+- `project:` —— `layout`（`workspace` / `single` 两种布局的判定与默认入口）、`dev.run`（前台唯一命令）、`start.entry` / `port` / `health_path`；
+- `deploy:` —— `bump`（`patch` / `minor` / `major` / `none`）、`run`（本机构建，注释里给出命令列表写法）、目标段。`deploy.local: {}` 直接可用；`deploy.remote` 的 `host` / `app_dir` / `service` / `exclude` / `run` 以注释写出，因为 local 与 remote 互斥，只能启用一个。文件末尾还写明 remote 的执行顺序与 rsync 固定排除规则。
+
+不含 `version` 字段；文件随项目进 git，只放非敏感配置，凭据留在被 gitignore 的 `.env.production`。
 
 | Flag | 说明 |
 | --- | --- |

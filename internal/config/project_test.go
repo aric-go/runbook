@@ -47,6 +47,40 @@ func TestInitTemplateIsValidLocalConfig(t *testing.T) {
 	}
 }
 
+// TestInitTemplateListsEveryField keeps the generated file a complete reference:
+// every key runbook accepts must appear (at least as a commented example) so a
+// new project never has to consult the docs for a field name.
+func TestInitTemplateListsEveryField(t *testing.T) {
+	tpl, err := InitTemplate()
+	if err != nil {
+		t.Fatalf("InitTemplate: %v", err)
+	}
+	required := []string{
+		"project:",
+		"layout:",
+		"dev:",
+		"start:",
+		"entry:",
+		"port:",
+		"health_path:",
+		"deploy:",
+		"bump:",
+		"run:",
+		"local: {}",
+		"remote:",
+		"host:",
+		"app_dir:",
+		"service:",
+		"exclude:",
+	}
+	body := string(tpl)
+	for _, key := range required {
+		if !strings.Contains(body, key) {
+			t.Fatalf("template is missing %q", key)
+		}
+	}
+}
+
 func TestLoadProjectRunAcceptsStringAndList(t *testing.T) {
 	dir := t.TempDir()
 	yml := `project:
