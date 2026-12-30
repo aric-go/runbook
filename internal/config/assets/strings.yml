@@ -107,21 +107,21 @@ commands:
     exists: "runbook.yml already exists: %s (use -f to overwrite)"
     created: "created %s"
   deploy:
-    short: "Deploy to the declared target: this machine or the server clone"
+    short: "Build here, sync the tree to the declared target, restart it"
     long: |
-      Load project-level runbook.yml, validate its deploy section, bump the version file
-      derived from project.layout and run deploy.run (local preflight commands), then deploy
-      to the target that is declared: deploy.local (this machine) or deploy.remote (server),
-      never both. deploy.bump is one key: patch, minor, major or none.
-      deploy.remote assumes remote.app_dir is an existing git clone on the server and
-      only updates it: verify the checked-out branch is pushed, pull (ff-only, or --hard),
-      bun install --frozen-lockfile, rsync deploy.remote.copy (build output made on this machine),
-      run deploy.remote.run, restart systemd, poll the health
-      path and check that the server HEAD equals the local HEAD. No files are uploaded and
-      deploy knows nothing about databases: backups and migrations are run commands.
-      Port and health path come from project.start, the branch from the current checkout.
-      No deployment environment variables are read.
+      Load project-level runbook.yml, validate its deploy section, refuse to ship an
+      unclean tree (commit first, or pass --allow-dirty), run deploy.run on this machine
+      (all building happens locally, CSS and JS alike), bump the version file derived
+      from project.layout, then deploy to the target that is declared: deploy.local
+      (this machine) or deploy.remote (server), never both.
+      deploy.bump is one key: patch, minor, major or none.
+      deploy.remote keeps no git on the server: the whole tree is rsynced to
+      remote.app_dir (runtime data excluded: .git, node_modules, storage, .run, tmp,
+      .env*), remote.exclude adds project patterns, then bun install --frozen-lockfile,
+      remote.run, systemctl restart and a health poll. Nothing is built or pulled on the
+      server, and a sync never deletes the database or the production dotenv.
+      Port and health path come from project.start. No deployment environment variables
+      are read.
     dry_run: "Print the deploy plan without making changes"
     dry_run_notice: "dry-run: no changes will be made"
-    push: "Push the current branch to origin before deploying (needed when local commits are ahead)"
-    hard: "Reset the server clone to origin/<branch> instead of a fast-forward pull"
+    allow_dirty: "Deploy uncommitted changes (the server then runs a tree no commit describes)"

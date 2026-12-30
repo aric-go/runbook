@@ -57,7 +57,7 @@ deploy:
 - **没有兼容层**：旧字段名（`project.dev.script` / `project.check.steps` / `deploy.build_script` / `deploy.remote.build_script` / `deploy.remote.migrate_script`）已删除，出现即报错并提示新名字。
 - **未知字段直接报错**：写错字段名不会静默沿用旧行为。
 - **行为开关必须显式写**：`deploy.bump`、`project.check.smoke.enabled` 不给默认值；纯参数（`timeout` / `port` / `install_args`）保留默认并由模板写明。
-- `project.dev.run` 必须恰好一条（dev 是前台进程）；`deploy.run` / `deploy.remote.run` / `deploy.remote.copy` / `project.check.run` 可以是空列表（跳过）。
+- `project.dev.run` 必须恰好一条（dev 是前台进程）；`deploy.run` / `deploy.remote.run` / `deploy.remote.exclude` / `project.check.run` 可以是空列表（跳过）。
 
 ## `dev`（别名 `d`）
 
@@ -241,7 +241,7 @@ runbook init          # 生成 runbook.yml；已存在时报错
 runbook i -f          # 覆盖已存在的文件
 ```
 
-生成文件按子命令分段：`project:`（`layout` / `dev.run` / `start` / `check.run` + `check.smoke`）与 `deploy:`（`bump` / `run` / `local: {}`，远端示例以注释给出 `host` / `app_dir` / `service` / `copy` / `run`），不含 `version` 字段；文件随项目进 git，只放非敏感配置，凭据留在被 gitignore 的 `.env.production`。
+生成文件按子命令分段：`project:`（`layout` / `dev.run` / `start` / `check.run` + `check.smoke`）与 `deploy:`（`bump` / `run` / `local: {}`，远端示例以注释给出 `host` / `app_dir` / `service` / `exclude` / `run`），不含 `version` 字段；文件随项目进 git，只放非敏感配置，凭据留在被 gitignore 的 `.env.production`。
 
 | Flag | 说明 |
 | --- | --- |
@@ -249,52 +249,51 @@ runbook i -f          # 覆盖已存在的文件
 
 ## `deploy`（别名 `dp`）
 
-读取项目根 `runbook.yml` 的 `deploy:` 段，校验后执行「版本号递增 → `deploy.run` 本地预检 → 本机重启 / 服务器 pull 重启」：
+读取项目根 `runbook.yml` 的 `deploy:` 段，校验后按「干净树校验 → 本机构建 → 版本号递增 → 发布」执行：
 
-- 版本递增：文件由 `project.layout` 推导——workspace 是 `apps/server/package.json`，single 是根 `package.json`——递增后提交 `chore(release): vX.Y.Z`；`bump` 一个键就是目标级别（`patch` / `minor` / `major`），写 `none` 跳过递增。
-- 分工固定：**本机负责构建，远端只负责收产物并跑服务**。`deploy.run` 在本机顺序执行（如 `bun run css:build`、`bunx tsc --noEmit`）；打包产物不进 git，靠 `remote.copy` 列出的路径 rsync 到 `app_dir`，服务器上不做任何编译（小机子编译太慢）。
+- 干净树校验：`git status --porcelain` 有未提交的改动就中止——服务器拿到的就是这棵树，能跑的东西必须能被某个 commit 说清；构建产物被 gitignore，不会挡住部署。确实要发脏树时加 `--allow-dirty`（会打印警告）。
+- 本机构建：`deploy.run` 按顺序在本机执行（CSS、JS、类型检查都放这里），**所有打包只发生在这台机器**，服务器只负责收产物和跑进程。
+- 版本递增：文件由 `project.layout` 推导——workspace 是 `apps/server/package.json`，single 是根 `package.json`——递增后提交 `chore(release): vX.Y.Z`；`bump` 一个键就是目标级别（`patch` / `minor` / `major`），写 `none` 跳过递增。顺序是本机先构建、再 bump，所以部署失败不会留下版本已递增的空转提交。
 - 目标就是 `deploy` 段里声明的那个子段，且只能声明一个：`deploy.local` 或 `deploy.remote`。
 - `deploy.local`：本机部署，没有别的输入——复用 `internal/proc` 以 `NODE_ENV=production`（即 `-m production`，会加载 `.env.production`）重启后端并轮询健康检查，端口与健康路径取 `project.start`。
-- `deploy.remote`：服务器上保留一份整仓 git 克隆，**源码只走 git，不上传代码**，只有 `copy` 里的打包产物会被 rsync 过去。要配的只有 `host` / `app_dir` / `service` / `copy` / `run`，其余全部推导：
+- `deploy.remote`：服务器上**没有 git，也不打包**，整棵树 rsync 过去，远端只装依赖、跑命令、重启。要配的只有 `host` / `app_dir` / `service` / `exclude` / `run`，其余全部推导：
 
 ```yaml
 deploy:
   bump: patch                      # patch | minor | major | none
-  run: [bun run css:build]         # 本地构建，打包在这台机器做
+  run: [bun run css:build, bun run js:build]   # 本机构建，CSS 与 JS 都在这台机器打包
   remote:                          # 声明这一段 = 部署到服务器（本机部署写 local: {}）
     host: aly1                     # ssh 别名
-    app_dir: /srv/hono-cms         # 服务器上已有的克隆（不会自动 clone）
+    app_dir: /srv/hono-cms         # 服务器上的目录，不存在就 mkdir -p，内容被这棵树覆盖
     service: hono-cms              # systemd unit
-    copy:                          # 打包产物 rsync 到 app_dir（服务器不编译）
-      - app/assets/builds
-    run: []                        # 服务器上不跑构建命令
+    exclude: []                    # 在固定排除规则之外追加的 rsync exclude（如 docs/、*.log）
+    run: []                        # 同步之后、重启之前跑的命令，迁移放这里
 ```
 
-  流水线固定五步：
-  1. 校验当前检出的分支已 push：无 upstream / 落后上游 / 领先上游（未加 `--push`）都会中止；`--push` 先 `git push origin HEAD:<branch>`。分支不配置，永远跟随当前检出。
-  2. 预检远端：`app_dir` 必须是已有克隆（不会自动 clone），并检查 `git` / `curl` / `bun` 就位。
-  3. `git fetch --prune origin` + `git merge --ff-only origin/<branch>`（`--hard` 改为 `reset --hard`），随后校验远端 `HEAD` 与本地 `HEAD` 一致。
-  4. `bun install --frozen-lockfile`（固定命令，不配置参数与镜像）→ `rsync -az` 把 `remote.copy` 里每个本地路径送到 `app_dir` 的同名目录 → `remote.run` 以多行安全脚本下发（`set -eu` + `cd app_dir` + 逐条命令），任一命令失败即中止，不会重启。
-  5. `systemctl restart <service>` → 轮询 `project.start.health_path`（30s 预算）→ 输出 old/new commit 与回滚命令（`git reset --hard <old> && systemctl restart <service>`）。
-- deploy 不感知数据库：库在哪、怎么备份、要不要迁移都是项目自己的事（`remote.run` 里想跑就跑，服务启动时自迁移也行），工具只负责"跑命令、失败即停"，不为任何应用层动作留配置位。
-- 运行期数据（库、上传目录、`.env.production`）由项目 `.gitignore` 保证不被 git 管，因此不需要 rsync 排除清单。
-- 任何未知字段（含已删除的 `deploy.mode` / `deploy.level` / `deploy.target` / `deploy.web_dist` / `deploy.remote.src` / `db_file` / `backup_dir` / `migrate` / `branch` / `public_url` / `api_port` / `health_path` / `health_timeout` / `install_args` / `bun_registry` 等）都会在加载 `runbook.yml` 时报错，不做兼容。
-- `-n/--dry-run` 只做配置与依赖预检并打印计划，不产生副作用；不再读取任何 `DEPLOY_*` / `BUN_REGISTRY` / `API_PORT` 环境变量。
+  流水线固定六步：
+  1. 校验工作区干净（`--allow-dirty` 可放宽），避免把无人描述的树发到服务器。
+  2. 本机 `deploy.run` 构建，任一条失败即停。
+  3. `bump` 递增版本并提交（`none` 跳过）。
+  4. 预检远端：`mkdir -p app_dir`，检查 `bun` / `curl` / `rsync` 就位（服务器不需要 git）。
+  5. `rsync -az --delete --itemize-changes <root>/ <host>:<app_dir>/` 同步整棵树，固定排除 `.git/` `node_modules/` `storage/` `.run/` `tmp/` `.env*` `.DS_Store`，再叠加 `remote.exclude`；随后 `bun install --frozen-lockfile`，`remote.run` 以多行 `set -eu` 脚本下发（失败即中止，不会重启）。
+  6. `systemctl restart <service>` → 轮询 `project.start.health_path`（30s 预算），失败时打印 `journalctl -n 50`；成功则写 `.deploy-revision`（`<sha>[+dirty] <时间>`，服务器上唯一能回答"这里跑的是哪版"的东西）。
+- 运行期数据不参与同步：`storage/`（库、上传、备份）、`.run/`、`.env*` 都在固定排除里，`--delete` 也不会把它们删掉；迁移脚本是源码，随 rsync 走，"什么时候跑迁移"由 `remote.run` 决定（迁移失败即中止、旧进程继续服务）。
+- 回滚：服务器没有 git，回滚就是本地 `git checkout` 回旧提交再 `runbook deploy --allow-dirty`（或直接部署旧分支）；输出里会打印上一个 revision。
+- 任何未知字段（含已删除的 `deploy.mode` / `deploy.level` / `deploy.target` / `deploy.remote.copy` / `deploy.remote.branch` / `deploy.version_file` / `db_file` / `backup_dir` / `migrate` / `health_path` / `install_args` 等）都会在加载 `runbook.yml` 时报错，不做兼容。
+- `-n/--dry-run` 只做配置与依赖预检并打印计划（含 rsync / ssh 原文），不产生副作用；不再读取任何 `DEPLOY_*` / `BUN_REGISTRY` 环境变量。
 
 ```sh
 runbook init                     # 首次生成配置
 runbook deploy -n                # 预演计划
-runbook deploy                   # 按 deploy.bump 执行
+runbook deploy                   # 构建 + bump + 发布
 runbook dp minor                 # 位置参数覆盖 bump 级别
-runbook dp --push                # 领先上游时先 push 再部署
-runbook dp --hard                # 服务器有本地改动时重置到 origin/<branch>
+runbook dp --allow-dirty         # 明知有未提交改动仍发布
 ```
 
 | Flag | 说明 |
 | --- | --- |
 | `-n, --dry-run` | 只打印将要执行的步骤与命令，不修改文件与远端 |
-| `--push` | 部署前把当前分支推到 `origin`（本地领先上游时必须） |
-| `--hard` | 远端用 `git reset --hard origin/<branch>` 而不是 `--ff-only` |
+| `--allow-dirty` | 允许部署未提交的改动（默认拒绝，因为服务器跑的是这棵树） |
 
 ## 设计与计划
 
@@ -302,6 +301,7 @@ runbook dp --hard                # 服务器有本地改动时重置到 origin/<
 - [deploy 子命令设计](docs/superpowers/specs/2026-12-29-deploy-command-design.md)：`init` / `deploy` 的配置契约、校验规则与执行编排。
 - [check / ps 收编](docs/requirements/004-check-and-ps.md)：把 justfile 里的检查与状态探测收进 CLI。
 - [配置命令写法统一](docs/requirements/005-config-command-unification.md)：`run` 一种写法、单一执行器、无兼容层、未知键报错。
+- [deploy 改为 rsync 整树同步](docs/requirements/006-deploy-rsync.md)：服务器不留 git、不在远端打包，本机构建后整树 rsync。
 - 帮助文案集中在 `internal/config/assets/strings.yml`，由 Viper 读取内嵌文案。
 
 ## 开发

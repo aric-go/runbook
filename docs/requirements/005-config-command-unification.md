@@ -4,6 +4,8 @@
 > 决策点按"建议"列执行（D1 字段名统一为 `run`、D2 不做 tasks 表、D3 未知键直接报错、D4 行为开关显式、D5 不做兼容层、D6 `remote.migrate` 同样接受列表、D7 零配置项目的默认值只保留 `dev`）
 > 同日第二轮（§11）：deploy 继续瘦身——只保留 `host` / `app_dir` / `service` / `run`，删除 `deploy.local` 与所有应用层字段（库、备份、迁移、install 参数、registry、公网验收）。
 > 前置文档：003-deploy-git-pull.md、004-check-and-ps.md
+>
+> **发布模型已被 [006](006-deploy-rsync.md) 取代**：005 里保留的 git-pull 部署（校验已 push、远端 `merge --ff-only`、`remote.copy` 白名单）在 006 里改成「本机构建 + 整树 rsync，远端无 git、不打包」。005 中关于配置与 `run` 写法的结论仍然有效。
 > 样例工程：~/github/aric-tpls/hono-cms-bun-starter
 
 
@@ -53,7 +55,7 @@
 
 * 不做命名命令表（`project.tasks` 之类"名字 → 命令"的间接层）：读配置时仍要跳一层，属于隐式。
 * 不做"裸词按 tasks → package.json script → 报错"的顺序解析。
-* 不改 `deploy` 的发布模型（003 的 pull 模型不动）、不改 `check` 的 smoke 隔离策略（004 不动）。
+* 不改 `deploy` 的发布模型（003 的 pull 模型保留到 006；006 已改为 rsync 整树同步）、不改 `check` 的 smoke 隔离策略（004 不动）。
 * 不做配置迁移脚本：只有两个仓库需要手改（本仓库模板 + hono 样例），已是本次改动的一部分。
 
 
@@ -87,8 +89,8 @@
 | `project.check.steps: [...]` | `project.check.run: [...]` | 0..n 条，空列表跳过 |
 | `project.check.smoke: true` | `project.check.smoke: { enabled: true, ... }` | `smoke` 段必须存在 |
 | `project.check.env` / `port` / `timeout` | `project.check.smoke.mode` / `.port` / `.timeout` | 参数，带默认 |
-| `deploy.build_script: "..."` | `deploy.run: [...]` | 本地构建/预检，0..n 条；产物用 `remote.copy` 送到服务器 |
-| `deploy.remote.build_script` | `deploy.run: [...]` + `deploy.remote.copy: [...]` | 服务器不编译：本机编、rsync 送 |
+| `deploy.build_script: "..."` | `deploy.run: [...]` | 本地构建/预检，0..n 条；产物随整树 rsync 到服务器（006 已删 `remote.copy`） |
+| `deploy.remote.build_script` | `deploy.run: [...]` | 服务器不编译：本机编，整树 rsync（006） |
 | `deploy.remote.migrate_script: "..."` | `deploy.remote.run: [...]` | 迁移没有特权，就是一条命令（§11 已删除 `remote.migrate`） |
 
 删除且不再提示的字段：`deploy.target`、`deploy.web_dist`、`deploy.remote.src`、`deploy.remote.excludes`、`deploy.remote.rsync_delete`、`deploy.remote.web_dir`（003 已从模型中移除，本次连"友好提示"一起去掉，归入未知键报错）。

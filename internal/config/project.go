@@ -218,9 +218,9 @@ type LocalConfig struct{}
 // and only what the service needs to run is left to commands.
 type RemoteConfig struct {
 	Host    string   `mapstructure:"host"`
-	AppDir  string   `mapstructure:"app_dir"`  // absolute path on the server
-	Service string   `mapstructure:"service"`  // systemd unit
-	Exclude Commands `mapstructure:"exclude"`  // extra rsync excludes, on top of the fixed ones
+	AppDir  string   `mapstructure:"app_dir"` // absolute path on the server
+	Service string   `mapstructure:"service"` // systemd unit
+	Exclude Commands `mapstructure:"exclude"` // extra rsync excludes, on top of the fixed ones
 	Run     Commands `mapstructure:"run"`
 }
 

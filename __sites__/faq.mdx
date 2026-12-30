@@ -73,7 +73,7 @@ runbook logs -n 100
 
 ## 如何自定义构建脚本，为什么没有执行构建
 
-在 `runbook.yml` 的 `deploy.run` 填写项目实际的本地预检命令，单条写字符串、多条写列表（每条经 `sh -c` 执行，支持 `&&`、管道）；`run: []` 表示跳过。服务器上不编译：打包放在本地 `deploy.run`，产物路径写进 `deploy.remote.copy`，pull 之后 rsync 过去；服务器上要跑的其他命令（如迁移）写成 `deploy.remote.run`，都在重启之前执行；库的备份、清库是运维动作，不进 `runbook.yml`。用 `runbook deploy -n` 可逐条确认将要执行的命令原文。
+在 `runbook.yml` 的 `deploy.run` 填写项目实际的构建命令，单条写字符串、多条写列表（每条经 `sh -c` 执行，支持 `&&`、管道）；`run: []` 表示跳过。CSS、JS 等所有产物都在本机 `deploy.run` 里编好——服务器上既不留 git 也不编译，整棵树由一次 rsync 送过去。服务器上要跑的其他命令（如迁移）写成 `deploy.remote.run`，都在重启之前执行；库的备份、清库是运维动作，不进 `runbook.yml`。用 `runbook deploy -n` 可逐条确认将要执行的命令原文。
 
 ## `-n/--dry-run` 会做哪些检查
 

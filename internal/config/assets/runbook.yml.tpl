@@ -28,22 +28,22 @@ project:
 
 deploy:
   bump: patch                          # patch | minor | major | none（none = 不递增版本）
-  run: []                              # 本地构建/预检，如 [bun run css:build]；打包在这台机器做
+  run: []                              # 本机构建/预检，如 [bun run css:build, bun run js:build]；所有打包都在这台机器做
 
   # 目标就是这里声明的段，只能有一个：
   #   deploy.local  —— 在本机重启服务，没有别的输入（端口/健康路径取 project.start）
-  #   deploy.remote —— 更新服务器上已有的整仓克隆，不上传任何文件
+  #   deploy.remote —— 把整棵树 rsync 到服务器，服务器上没有 git、也不打包
   local: {}
   # remote:
   #   host: prod                          # ssh 别名
-  #   app_dir: /srv/konstaui-bun-starter  # 服务器上已有的克隆（绝对路径）
+  #   app_dir: /srv/konstaui-bun-starter  # 服务器上的目录（不存在就 mkdir -p，内容会被覆盖成这棵树）
   #   service: konstaui-bun-starter-api   # systemd unit
-  #   copy:                               # 本地打包产物 rsync 到 app_dir（服务器不放编译）
-  #     - app/assets/builds
-  #   run: []                             # pull 与拷贝之后、重启之前逐条执行；服务器不打包
+  #   exclude: []                         # 在固定排除规则之外追加的 rsync exclude（如 docs/、*.log）
+  #   run: []                             # 同步之后、重启之前逐条执行（迁移放这里，失败即中止、不重启）
   #
-  # remote 只做这几步：校验已 push → 远端 pull（ff-only，--hard 用 reset）→
-  # bun install --frozen-lockfile → rsync remote.copy → remote.run → systemctl restart → 探 health_path。
-  # 服务器只负责装依赖、收产物、重启，不做任何编译。
-  # 端口 / 健康路径 / 分支 / 版本文件都推导（project.start、当前检出、layout），不在这里重复配置；
+  # remote 只做这几步：校验工作区干净 → deploy.run 在本机构建 → bump → rsync 整棵树 →
+  # bun install --frozen-lockfile → remote.run → systemctl restart → 探 health_path。
+  # rsync 固定排除 .git/ node_modules/ storage/ .run/ tmp/ .env* .DS_Store：
+  # 服务器的运行期数据（库、上传、.env.production）不会被同步，也不会被 --delete 删掉。
+  # 端口 / 健康路径 / 版本文件都推导（project.start、layout），不在这里重复配置；
   # 备份、清库是运维动作，不进配置。
