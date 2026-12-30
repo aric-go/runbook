@@ -72,7 +72,7 @@
 1. 未知键报错：`runbook.yml has unknown keys: project.dev.script (renamed to project.dev.run)`。
 2. 值形状严格：`run: [42]` 报错而不是强转成 `"42"`；空字符串条目报 `deploy.run[1] is empty`。
 3. 行为开关必须显式：`deploy.bump`、`project.check.smoke`、`project.check.smoke.enabled` 缺省即报错。
-4. 只有纯参数保留默认（`smoke.mode` / `.port` / `.timeout` / `deploy.level`），且模板逐行写明默认值；其余"能推导的"一律不配置（见 §11）。
+4. 只有纯参数保留默认（`smoke.mode` / `.port` / `.timeout`），且模板逐行写明默认值；其余"能推导的"一律不配置（见 §11）。
 
 
 ***
@@ -119,9 +119,8 @@ project:
       timeout: 20s
 
 deploy:
-  mode: remote
-  level: patch
-  bump: true
+  bump: patch
+  remote:
   run: []
   remote:
     host: aly1
@@ -143,7 +142,7 @@ deploy:
 | `project.dev.run` | 报错（存在 `runbook.yml` 时） | 猜测 `package.json` 的 `dev` 就是隐式 |
 | `run` 列表缺省 | 空列表 | "没有命令要跑"是唯一自然读法，不涉及猜测 |
 | `smoke.mode` / `.port` / `.timeout` | `production` / `0` / `20s` | 纯参数，模板写明 |
-| `deploy.level` | `patch` | 纯参数，模板写明 |
+| `deploy.bump` | 必填 | 一个键即目标级别（`patch`/`minor`/`major`/`none`） |
 | deploy 的健康预算 | local `10s`、remote `30s` | 固定常量，不开放配置 |
 | deploy 的依赖安装 | `bun install --frozen-lockfile` | 固定命令，不开放参数与镜像 |
 | deploy 的远端端口 / 健康路径 / 分支 | 取 `project.start` 与当前检出 | 已在别处声明，重复配置必然漂移 |

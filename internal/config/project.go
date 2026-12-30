@@ -15,6 +15,7 @@ import (
 
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/spf13/viper"
+	"gopkg.in/yaml.v3"
 )
 
 //go:embed assets/runbook.yml.tpl
@@ -86,7 +87,8 @@ var keyHints = map[string]string{
 	"deploy.remote.health_timeout": "removed, fixed at 30s",
 	"deploy.remote.install_args":   "removed, always bun install --frozen-lockfile",
 	"deploy.remote.bun_registry":   "removed, bun install uses the server default registry",
-	"deploy.local":                 "removed, taken from project.start",
+	"deploy.mode":                  "removed, declare deploy.local (this machine) or deploy.remote (server)",
+	"deploy.level":                 "renamed to deploy.bump (patch | minor | major | none)",
 	"project.start.dir":            "removed, derived from project.layout (single: ., workspace: apps/server)",
 	"project.start.pid_file":       "removed, fixed at .run/server.pid",
 	"project.start.env_file":       "removed, the dotenv file is .env.<mode>",
@@ -99,6 +101,11 @@ var keyHints = map[string]string{
 type ProjectConfig struct {
 	Project ProjectSection `mapstructure:"project"`
 	Deploy  DeployConfig   `mapstructure:"deploy"`
+
+	// localSet/remoteSet record that the key exists in runbook.yml at all, so a
+	// target section written as an empty map (local: {}) still selects that target.
+	localSet  bool
+	remoteSet bool
 }
 
 // ProjectSection declares the layout and the commands used by dev/check.
@@ -192,12 +199,18 @@ func (c ProjectConfig) ValidateCheck() (CheckConfig, error) {
 // Port, health path, branch and the install command are derived from
 // project.start / git, so they are not configurable here.
 type DeployConfig struct {
-	Mode   string       `mapstructure:"mode"`
-	Level  string       `mapstructure:"level"`
-	Bump   *bool        `mapstructure:"bump"`
-	Run    Commands     `mapstructure:"run"`
-	Remote RemoteConfig `mapstructure:"remote"`
+	Bump   string        `mapstructure:"bump"`   // patch | minor | major | none
+	Run    Commands      `mapstructure:"run"`    // local preflight, both targets
+	Local  *LocalConfig  `mapstructure:"local"`  // present = deploy on this machine
+	Remote *RemoteConfig `mapstructure:"remote"` // present = deploy on the server
+
+	// Target is derived from which section is declared: local or remote.
+	Target string `mapstructure:"-"`
 }
+
+// LocalConfig is empty on purpose: a local deploy restarts exactly the process
+// project.start describes, so declaring the section is the whole input.
+type LocalConfig struct{}
 
 // RemoteConfig describes the server-side git clone that deploy updates. No
 // files are uploaded: app_dir is expected to already be a clone of this repo.
@@ -288,7 +301,32 @@ func LoadProjectOptional(root string) (ProjectConfig, bool, error) {
 	if unknown := describeUnknownKeys(md.Unused); unknown != "" {
 		return ProjectConfig{}, true, fmt.Errorf("%s has unknown keys: %s", ProjectFileName, unknown)
 	}
+	local, remote, err := deployTargets(path)
+	if err != nil {
+		return ProjectConfig{}, true, err
+	}
+	cfg.localSet, cfg.remoteSet = local, remote
 	return cfg, true, nil
+}
+
+// deployTargets reports which target section runbook.yml declares. Decoding
+// cannot tell "deploy.local: {}" from "no deploy.local", and the empty section is
+// exactly how a local deploy says "this machine", so presence is read from the
+// raw YAML.
+func deployTargets(path string) (local, remote bool, err error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false, false, err
+	}
+	var raw struct {
+		Deploy map[string]any `yaml:"deploy"`
+	}
+	if err := yaml.Unmarshal(data, &raw); err != nil {
+		return false, false, fmt.Errorf("parse %s: %w", ProjectFileName, err)
+	}
+	_, local = raw.Deploy["local"]
+	_, remote = raw.Deploy["remote"]
+	return local, remote, nil
 }
 
 func describeUnknownKeys(keys []string) string {
@@ -308,41 +346,50 @@ func describeUnknownKeys(keys []string) string {
 	return strings.Join(out, ", ")
 }
 
-// ValidateDeploy applies defaults and checks the deploy section. Everything the
-// process can derive (branch, port, health path, install command, restart) is
-// derived; only what deploy cannot know is asked for.
-func (c ProjectConfig) ValidateDeploy(root string, layout project.Layout) (DeployConfig, error) {
+// ValidateDeploy applies the deploy section's defaults and checks it. The target
+// is the declared section — deploy.local or deploy.remote, never both — so there
+// is no mode switch to keep in sync. Everything derivable (branch, port, health
+// path, version file, install command) is derived; bump is one key.
+func (c ProjectConfig) ValidateDeploy(layout project.Layout) (DeployConfig, error) {
 	cfg := c.Deploy
-	if cfg.Level == "" {
-		cfg.Level = "patch"
+	local := c.localSet || cfg.Local != nil
+	remote := c.remoteSet || cfg.Remote != nil
+	switch {
+	case local && remote:
+		return cfg, fmt.Errorf("deploy.local and deploy.remote are exclusive: declare only the target you deploy to")
+	case !local && !remote:
+		return cfg, fmt.Errorf("deploy has no target: declare deploy.local (this machine) or deploy.remote (server)")
 	}
-	if cfg.Bump == nil {
-		return cfg, fmt.Errorf("deploy.bump must be set to true or false")
+	cfg.Target = "remote"
+	if local {
+		cfg.Target = "local"
 	}
+
+	bump := strings.TrimSpace(cfg.Bump)
+	switch bump {
+	case "patch", "minor", "major", "none":
+	default:
+		return cfg, fmt.Errorf("deploy.bump must be patch, minor, major or none (got %q)", cfg.Bump)
+	}
+	cfg.Bump = bump
+
 	run, err := normalizeCommands("deploy.run", cfg.Run)
 	if err != nil {
 		return cfg, err
 	}
 	cfg.Run = run
-	switch cfg.Mode {
-	case "local", "remote":
-	default:
-		return cfg, fmt.Errorf("deploy.mode must be local or remote (got %q)", cfg.Mode)
-	}
-	switch cfg.Level {
-	case "patch", "minor", "major":
-	default:
-		return cfg, fmt.Errorf("deploy.level must be patch, minor, or major (got %q)", cfg.Level)
-	}
 	if err := validateServiceEndpoint(layout); err != nil {
 		return cfg, err
 	}
 
-	if cfg.Mode == "local" {
+	if cfg.Target == "local" {
 		return cfg, nil
 	}
 
-	r := cfg.Remote
+	r := RemoteConfig{}
+	if cfg.Remote != nil {
+		r = *cfg.Remote
+	}
 	if r.Run, err = normalizeCommands("deploy.remote.run", r.Run); err != nil {
 		return cfg, err
 	}
@@ -353,13 +400,13 @@ func (c ProjectConfig) ValidateDeploy(root string, layout project.Layout) (Deplo
 	}
 	for _, q := range required {
 		if q.value == "" {
-			return cfg, fmt.Errorf("%s is required for mode: remote", q.name)
+			return cfg, fmt.Errorf("%s is required when deploy.remote is declared", q.name)
 		}
 		if err := validateSafe(q.name, q.value); err != nil {
 			return cfg, err
 		}
 	}
-	cfg.Remote = r
+	cfg.Remote = &r
 	return cfg, nil
 }
 

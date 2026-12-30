@@ -77,7 +77,7 @@ runbook logs -n 100
 
 ## `-n/--dry-run` 会做哪些检查
 
-`runbook deploy -n` 会完成配置加载、枚举与安全校验、命令依赖预检，并逐行打印版本递增、本地命令与本机/远端操作计划（远端多行脚本以 heredoc 展示），但不写文件、不启停服务、不连远端。切换到 `mode: remote` 或改动 `run` / `remote.run` 后建议先预演一次。
+`runbook deploy -n` 会完成配置加载、枚举与安全校验、命令依赖预检，并逐行打印版本递增、本地命令与本机/远端操作计划（远端多行脚本以 heredoc 展示），但不写文件、不启停服务、不连远端。把 `local: {}` 换成 `remote:` 或改动 `run` / `remote.run` 后建议先预演一次。
 
 ## Windows 支持情况
 

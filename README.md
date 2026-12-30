@@ -251,18 +251,17 @@ runbook i -f          # 覆盖已存在的文件
 
 读取项目根 `runbook.yml` 的 `deploy:` 段，校验后执行「版本号递增 → `deploy.run` 本地预检 → 本机重启 / 服务器 pull 重启」：
 
-- 版本递增：文件由 `project.layout` 推导——workspace 是 `apps/server/package.json`，single 是根 `package.json`——递增后提交 `chore(release): vX.Y.Z`；`deploy.bump: false` 可跳过。
+- 版本递增：文件由 `project.layout` 推导——workspace 是 `apps/server/package.json`，single 是根 `package.json`——递增后提交 `chore(release): vX.Y.Z`；`bump` 一个键就是目标级别（`patch` / `minor` / `major`），写 `none` 跳过递增。
 - `deploy.run` 非空时在项目根顺序执行，作为本地预检（其产物不上传，远端构建用 `remote.run`）。
-- `mode: local`：复用 `internal/proc` 以 `NODE_ENV=production`（即 `-m production`，会加载 `.env.production`）重启后端并轮询健康检查；端口与健康路径取 `project.start`。
-- `mode: remote`：服务器上保留一份整仓 git 克隆，**不上传任何文件**。要配的只有 4 个字段——`host` / `app_dir` / `service` / `run`，其余全部推导：
+- 目标就是 `deploy` 段里声明的那个子段，且只能声明一个：`deploy.local` 或 `deploy.remote`。
+- `deploy.local`：本机部署，没有别的输入——复用 `internal/proc` 以 `NODE_ENV=production`（即 `-m production`，会加载 `.env.production`）重启后端并轮询健康检查，端口与健康路径取 `project.start`。
+- `deploy.remote`：服务器上保留一份整仓 git 克隆，**不上传任何文件**。要配的只有 4 个字段——`host` / `app_dir` / `service` / `run`，其余全部推导：
 
 ```yaml
 deploy:
-  mode: remote
-  level: patch
-  bump: true
+  bump: patch                      # patch | minor | major | none
   run: []                          # 本地预检
-  remote:
+  remote:                          # 声明这一段 = 部署到服务器（本机部署写 local: {}）
     host: aly1                     # ssh 别名
     app_dir: /srv/hono-cms         # 服务器上已有的克隆（不会自动 clone）
     service: hono-cms              # systemd unit
@@ -278,14 +277,14 @@ deploy:
   5. `systemctl restart <service>` → 轮询 `project.start.health_path`（30s 预算）→ 输出 old/new commit 与回滚命令（`git reset --hard <old> && systemctl restart <service>`）。
 - deploy 不感知数据库：库在哪、怎么备份、要不要迁移都是项目自己的事（`remote.run` 里想跑就跑，服务启动时自迁移也行），工具只负责"跑命令、失败即停"，不为任何应用层动作留配置位。
 - 运行期数据（库、上传目录、`.env.production`）由项目 `.gitignore` 保证不被 git 管，因此不需要 rsync 排除清单。
-- 任何未知字段（含已删除的 `deploy.local` / `deploy.target` / `deploy.web_dist` / `deploy.remote.src` / `db_file` / `backup_dir` / `migrate` / `branch` / `public_url` / `api_port` / `health_path` / `health_timeout` / `install_args` / `bun_registry` 等）都会在加载 `runbook.yml` 时报错，不做兼容。
+- 任何未知字段（含已删除的 `deploy.mode` / `deploy.level` / `deploy.target` / `deploy.web_dist` / `deploy.remote.src` / `db_file` / `backup_dir` / `migrate` / `branch` / `public_url` / `api_port` / `health_path` / `health_timeout` / `install_args` / `bun_registry` 等）都会在加载 `runbook.yml` 时报错，不做兼容。
 - `-n/--dry-run` 只做配置与依赖预检并打印计划，不产生副作用；不再读取任何 `DEPLOY_*` / `BUN_REGISTRY` / `API_PORT` 环境变量。
 
 ```sh
 runbook init                     # 首次生成配置
 runbook deploy -n                # 预演计划
-runbook deploy                   # 按 deploy.mode / deploy.level 执行
-runbook dp minor                 # 位置参数覆盖版本级别
+runbook deploy                   # 按 deploy.bump 执行
+runbook dp minor                 # 位置参数覆盖 bump 级别
 runbook dp --push                # 领先上游时先 push 再部署
 runbook dp --hard                # 服务器有本地改动时重置到 origin/<branch>
 ```

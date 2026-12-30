@@ -25,7 +25,7 @@ import (
 func newDeployCmd() *cobra.Command {
 	var dryRun, push, hard bool
 	c := &cobra.Command{
-		Use:     "deploy [level]",
+		Use:     "deploy [bump]",
 		Aliases: []string{"dp"},
 		Short:   viper.GetString("commands.deploy.short"),
 		Long:    viper.GetString("commands.deploy.long"),
@@ -44,15 +44,15 @@ func newDeployCmd() *cobra.Command {
 				return err
 			}
 			if len(args) >= 1 {
-				loaded.Deploy.Level = args[0]
+				loaded.Deploy.Bump = args[0]
 			}
-			cfg, err := loaded.ValidateDeploy(root, layout)
+			cfg, err := loaded.ValidateDeploy(layout)
 			if err != nil {
 				return err
 			}
 
 			deps := []string{"git"}
-			switch cfg.Mode {
+			switch cfg.Target {
 			case "local":
 				deps = append(deps, "bun")
 			case "remote":
@@ -254,7 +254,7 @@ func (r *deployRunner) execute() error {
 	if r.dryRun {
 		fmt.Fprintln(r.out, viper.GetString("commands.deploy.dry_run_notice"))
 	}
-	if r.cfg.Bump == nil || *r.cfg.Bump {
+	if r.cfg.Bump != "none" {
 		if err := r.bumpVersion(); err != nil {
 			return err
 		}
@@ -265,7 +265,7 @@ func (r *deployRunner) execute() error {
 			return err
 		}
 	}
-	switch r.cfg.Mode {
+	switch r.cfg.Target {
 	case "local":
 		if err := r.deployLocal(); err != nil {
 			return err
@@ -275,7 +275,7 @@ func (r *deployRunner) execute() error {
 			return err
 		}
 	}
-	r.ok("deploy complete: mode=%s", r.cfg.Mode)
+	r.ok("deploy complete: target=%s", r.cfg.Target)
 	return nil
 }
 
@@ -297,7 +297,7 @@ func (r *deployRunner) runCommands(commands []string) error {
 
 func (r *deployRunner) bumpVersion() error {
 	file := filepath.ToSlash(r.layout.VersionFile())
-	r.step("bump version in %s (%s)", file, r.cfg.Level)
+	r.step("bump version in %s (%s)", file, r.cfg.Bump)
 	abs := file
 	if !filepath.IsAbs(abs) {
 		abs = filepath.Join(r.root, file)
@@ -314,7 +314,7 @@ func (r *deployRunner) bumpVersion() error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", file, err)
 	}
-	next, err := ver.Next(cur, r.cfg.Level, "")
+	next, err := ver.Next(cur, r.cfg.Bump, "")
 	if err != nil {
 		return err
 	}
@@ -398,7 +398,7 @@ func (r *deployRunner) deployLocal() error {
 // restarts the service. Nothing is uploaded: the server pulls commits this
 // machine has already published.
 func (r *deployRunner) deployRemote() error {
-	rm := r.cfg.Remote
+	rm := *r.cfg.Remote
 	branch, err := r.localBranch()
 	if err != nil {
 		return err

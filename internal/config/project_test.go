@@ -35,15 +35,12 @@ func TestInitTemplateIsValidLocalConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadProject: %v", err)
 	}
-	got, err := cfg.ValidateDeploy(dir, project.DefaultLayout())
+	got, err := cfg.ValidateDeploy(project.DefaultLayout())
 	if err != nil {
 		t.Fatalf("ValidateDeploy: %v", err)
 	}
-	if got.Mode != "local" || got.Level != "patch" {
-		t.Fatalf("unexpected defaults: %+v", got)
-	}
-	if got.Mode != "local" {
-		t.Fatalf("template mode = %q", got.Mode)
+	if got.Target != "local" || got.Bump != "patch" {
+		t.Fatalf("unexpected template deploy: %+v", got)
 	}
 	if len(got.Run) != 0 {
 		t.Fatalf("template deploy.run should be empty, got %v", got.Run)
@@ -72,8 +69,8 @@ func TestLoadProjectRunAcceptsStringAndList(t *testing.T) {
     smoke:
       enabled: false
 deploy:
-  mode: local
-  bump: false
+  bump: none
+  local: {}
   run: pnpm build && pnpm build:server
 `
 	if err := os.WriteFile(filepath.Join(dir, ProjectFileName), []byte(yml), 0644); err != nil {
@@ -93,15 +90,15 @@ deploy:
 	if len(check.Run) != 2 || check.Run[1] != "bun run css:build" {
 		t.Fatalf("check.run = %v", check.Run)
 	}
-	got, err := loaded.ValidateDeploy(dir, project.DefaultSingleLayout())
+	got, err := loaded.ValidateDeploy(project.DefaultSingleLayout())
 	if err != nil {
 		t.Fatalf("ValidateDeploy: %v", err)
 	}
 	if len(got.Run) != 1 || got.Run[0] != "pnpm build && pnpm build:server" {
 		t.Fatalf("deploy.run = %v (a single string must stay one command)", got.Run)
 	}
-	if got.Bump == nil || *got.Bump {
-		t.Fatalf("bump should stay false: %+v", got.Bump)
+	if got.Bump != "none" || got.Target != "local" {
+		t.Fatalf("bump should stay none and target local: %+v", got)
 	}
 }
 
@@ -167,47 +164,42 @@ func TestDevRunRules(t *testing.T) {
 }
 
 func TestValidateDeployMatrix(t *testing.T) {
-	root := t.TempDir()
-	env := filepath.Join(root, "apps/server/.env.production")
-	if err := os.MkdirAll(filepath.Dir(env), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(env, []byte("NODE_ENV=production\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	validRemote := RemoteConfig{Host: "prod", AppDir: "/srv/app", Service: "app-api"}
+	local := &LocalConfig{}
+	remote := &RemoteConfig{Host: "prod", AppDir: "/srv/app", Service: "app-api"}
 	tests := []struct {
 		name    string
 		cfg     ProjectConfig
 		wantErr string
 	}{
-		{"local defaults", ProjectConfig{Deploy: DeployConfig{Mode: "local", Bump: boolPtr(true)}}, ""},
-		{"missing bump", ProjectConfig{Deploy: DeployConfig{Mode: "local"}}, "deploy.bump must be set"},
-		{"bad mode", ProjectConfig{Deploy: DeployConfig{Mode: "staging", Bump: boolPtr(true)}}, "deploy.mode"},
-		{"bad level", ProjectConfig{Deploy: DeployConfig{Mode: "local", Level: "preview", Bump: boolPtr(true)}}, "deploy.level"},
-		{"empty command", ProjectConfig{Deploy: DeployConfig{Mode: "local", Bump: boolPtr(true), Run: Commands{"  "}}}, "deploy.run[1] is empty"},
-		{"remote ok", ProjectConfig{Deploy: DeployConfig{Mode: "remote", Bump: boolPtr(true), Remote: validRemote}}, ""},
-		{"remote missing app_dir", ProjectConfig{Deploy: DeployConfig{Mode: "remote", Bump: boolPtr(true), Remote: RemoteConfig{
+		{"local ok", ProjectConfig{Deploy: DeployConfig{Bump: "patch", Local: local}}, ""},
+		{"local skips bump", ProjectConfig{Deploy: DeployConfig{Bump: "none", Local: local}}, ""},
+		{"no target", ProjectConfig{Deploy: DeployConfig{Bump: "patch"}}, "has no target"},
+		{"both targets", ProjectConfig{Deploy: DeployConfig{Bump: "patch", Local: local, Remote: remote}}, "exclusive"},
+		{"missing bump", ProjectConfig{Deploy: DeployConfig{Local: local}}, "deploy.bump must be patch"},
+		{"bad bump", ProjectConfig{Deploy: DeployConfig{Bump: "preview", Local: local}}, "deploy.bump"},
+		{"empty command", ProjectConfig{Deploy: DeployConfig{Bump: "patch", Local: local, Run: Commands{"  "}}}, "deploy.run[1] is empty"},
+		{"remote ok", ProjectConfig{Deploy: DeployConfig{Bump: "minor", Remote: remote}}, ""},
+		{"remote missing app_dir", ProjectConfig{Deploy: DeployConfig{Bump: "patch", Remote: &RemoteConfig{
 			Host: "prod", Service: "app-api",
 		}}}, "deploy.remote.app_dir"},
-		{"remote missing service", ProjectConfig{Deploy: DeployConfig{Mode: "remote", Bump: boolPtr(true), Remote: RemoteConfig{
+		{"remote missing service", ProjectConfig{Deploy: DeployConfig{Bump: "patch", Remote: &RemoteConfig{
 			Host: "prod", AppDir: "/srv/app",
 		}}}, "deploy.remote.service"},
-		{"remote unsafe host", ProjectConfig{Deploy: DeployConfig{Mode: "remote", Bump: boolPtr(true), Remote: RemoteConfig{
+		{"remote unsafe host", ProjectConfig{Deploy: DeployConfig{Bump: "patch", Remote: &RemoteConfig{
 			Host: "prod; rm -rf /", AppDir: "/srv/app", Service: "app-api",
 		}}}, "unsafe characters"},
-		{"remote unsafe app_dir", ProjectConfig{Deploy: DeployConfig{Mode: "remote", Bump: boolPtr(true), Remote: RemoteConfig{
+		{"remote unsafe app_dir", ProjectConfig{Deploy: DeployConfig{Bump: "patch", Remote: &RemoteConfig{
 			Host: "prod", AppDir: "/srv/app; rm -rf /", Service: "app-api",
 		}}}, "unsafe characters"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := tt.cfg.ValidateDeploy(root, project.DefaultLayout())
+			got, err := tt.cfg.ValidateDeploy(project.DefaultLayout())
 			if tt.wantErr == "" {
 				if err != nil {
 					t.Fatalf("ValidateDeploy error = %v", err)
 				}
-				if got.Mode == "remote" && got.Remote.Service != "app-api" {
+				if got.Target == "remote" && got.Remote.Service != "app-api" {
 					t.Fatalf("remote service lost: %+v", got.Remote)
 				}
 				return
@@ -216,6 +208,59 @@ func TestValidateDeployMatrix(t *testing.T) {
 				t.Fatalf("want error containing %q, got %v", tt.wantErr, err)
 			}
 		})
+	}
+}
+
+// The target is the declared section: an empty deploy.local selects a local
+// deploy, and there is no mode key left to keep in sync.
+func TestValidateDeployTargetFromSection(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "package.json"), []byte(`{"name":"x","version":"0.1.0"}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	yml := `project:
+  layout: single
+  start:
+    port: 3210
+    health_path: /api/health
+deploy:
+  bump: none
+  local: {}
+`
+	if err := os.WriteFile(filepath.Join(root, ProjectFileName), []byte(yml), 0644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadProject(root)
+	if err != nil {
+		t.Fatalf("LoadProject: %v", err)
+	}
+	got, err := cfg.ValidateDeploy(cfg.Layout())
+	if err != nil {
+		t.Fatalf("ValidateDeploy: %v", err)
+	}
+	if got.Target != "local" || got.Bump != "none" || got.Remote != nil {
+		t.Fatalf("unexpected deploy config: %+v", got)
+	}
+}
+
+func TestValidateDeployRejectsModeKey(t *testing.T) {
+	root := t.TempDir()
+	yml := `project:
+  layout: single
+  start:
+    port: 3210
+    health_path: /api/health
+deploy:
+  mode: local
+  bump: patch
+  local: {}
+`
+	if err := os.WriteFile(filepath.Join(root, ProjectFileName), []byte(yml), 0644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := LoadProject(root)
+	if err == nil || !strings.Contains(err.Error(), "deploy.mode") {
+		t.Fatalf("deploy.mode must be rejected with a hint, got %v", err)
 	}
 }
 
@@ -275,8 +320,7 @@ func TestValidateDeploySingleLayout(t *testing.T) {
     port: 3210
     health_path: /api/health
 deploy:
-  mode: remote
-  bump: true
+  bump: patch
   remote:
     host: aly1
     app_dir: /srv/app
@@ -291,15 +335,15 @@ deploy:
 		t.Fatalf("LoadProject: %v", err)
 	}
 	layout := cfg.Layout()
-	got, err := cfg.ValidateDeploy(root, layout)
+	got, err := cfg.ValidateDeploy(layout)
 	if err != nil {
 		t.Fatalf("ValidateDeploy: %v", err)
 	}
 	if vf := layout.VersionFile(); vf != project.PackageJSON {
 		t.Fatalf("single layout version file = %q", vf)
 	}
-	if got.Bump == nil || !*got.Bump {
-		t.Fatal("bump should stay true")
+	if got.Target != "remote" || got.Bump != "patch" {
+		t.Fatalf("unexpected target/bump: %+v", got)
 	}
 	if layout.Port != 3210 || layout.HealthPath != "/api/health" {
 		t.Fatalf("layout defaults lost: %+v", layout)
@@ -317,8 +361,8 @@ func TestValidateDeployRejectsVersionFile(t *testing.T) {
     port: 3210
     health_path: /api/health
 deploy:
-  mode: local
-  bump: true
+  bump: patch
+  local: {}
   version_file: package.json
 `
 	if err := os.WriteFile(filepath.Join(root, ProjectFileName), []byte(yml), 0644); err != nil {
@@ -333,10 +377,9 @@ deploy:
 func TestValidateDeployLocalNeedsNoEnvFile(t *testing.T) {
 	// Vite semantics: the mode picks .env.<mode> and bun loads it when present,
 	// so a missing file is not a deploy-time error.
-	root := t.TempDir()
 	for _, layout := range []project.Layout{project.DefaultLayout(), project.DefaultSingleLayout()} {
-		c := ProjectConfig{Deploy: DeployConfig{Mode: "local", Bump: boolPtr(true)}}
-		if _, err := c.ValidateDeploy(root, layout); err != nil {
+		c := ProjectConfig{Deploy: DeployConfig{Bump: "patch", Local: &LocalConfig{}}}
+		if _, err := c.ValidateDeploy(layout); err != nil {
 			t.Fatalf("%s layout: %v", layout.Kind, err)
 		}
 	}

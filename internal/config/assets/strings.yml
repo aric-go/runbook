@@ -107,12 +107,13 @@ commands:
     exists: "runbook.yml already exists: %s (use -f to overwrite)"
     created: "created %s"
   deploy:
-    short: "Update the server git clone via pull and restart the service"
+    short: "Deploy to the declared target: this machine or the server clone"
     long: |
-      Load project-level runbook.yml, validate its deploy section, bump the configured
-      version file and run deploy.run (local preflight commands), then deploy according to mode.
-      Mode local restarts the service on this machine.
-      Mode remote assumes deploy.remote.app_dir is an existing git clone on the server and
+      Load project-level runbook.yml, validate its deploy section, bump the version file
+      derived from project.layout and run deploy.run (local preflight commands), then deploy
+      to the target that is declared: deploy.local (this machine) or deploy.remote (server),
+      never both. deploy.bump is one key: patch, minor, major or none.
+      deploy.remote assumes remote.app_dir is an existing git clone on the server and
       only updates it: verify the checked-out branch is pushed, pull (ff-only, or --hard),
       bun install --frozen-lockfile, run deploy.remote.run, restart systemd, poll the health
       path and check that the server HEAD equals the local HEAD. No files are uploaded and

@@ -14,7 +14,7 @@ deploy 只管"取代码 → 装依赖 → 跑项目给的命令 → 重启 → �
 ## 语法
 
 ```bash
-runbook deploy [level] [flags]
+runbook deploy [bump] [flags]
 runbook dp minor
 ```
 
@@ -22,7 +22,7 @@ runbook dp minor
 
 | 参数 | 短名 | 说明 |
 |------|------|------|
-| `[level]` | — | `patch`（默认）\| `minor` \| `major`，覆盖 `deploy.level` |
+| `[bump]` | — | `patch` \| `minor` \| `major` \| `none`，覆盖 `deploy.bump` |
 | `--dry-run` | `-n` | 只做配置与依赖校验并打印计划，不产生副作用 |
 | `--push` | — | 部署前先把当前分支推到 `origin`（本地领先上游时必须） |
 | `--hard` | — | 远端用 `git reset --hard origin/<branch>` 代替 `--ff-only` |
@@ -33,11 +33,10 @@ runbook dp minor
 
 ```yaml
 deploy:
-  mode: local                    # local | remote
-  level: patch                   # patch | minor | major，可被位置参数覆盖
-  bump: true                     # 行为开关，必须显式写
+  bump: patch                    # patch | minor | major | none，可被位置参数覆盖
   run: []                        # 本地预检命令，如 [bunx tsc --noEmit]；产物不上传
-  remote:                        # 仅 mode: remote，四个字段，别的都推导
+  local: {}                      # 声明哪一段就部署到哪：本机部署（没有别的输入）
+  # remote:                      # 声明这一段 = 部署到服务器，四个字段，别的都推导
     host: prod                   # ssh 别名
     app_dir: /srv/app            # 服务器上已有的整仓克隆
     service: app-api             # systemd unit
@@ -45,7 +44,7 @@ deploy:
       - bun run css:build
 ```
 
-除这七个字段外没有别的配置位：端口与健康路径取 `project.start`，分支跟随当前检出，升版本的文件由 `project.layout` 决定，`bun install --frozen-lockfile` 与 30s 健康预算都是固定行为。
+除这几个键外没有别的配置位：目标由声明 `local` 还是 `remote` 决定（同时声明或都不声明都报错），端口与健康路径取 `project.start`，分支跟随当前检出，升版本的文件由 `project.layout` 决定，`bun install --frozen-lockfile` 与 30s 健康预算都是固定行为。
 
 `run` 与 `deploy.run` / `remote.run` 都是「一条命令或命令列表」，每条原样交给平台 shell（`sh -c`；Windows `cmd /C`），列表顺序执行、失败即停。空列表表示跳过该步骤。
 
@@ -53,19 +52,19 @@ deploy:
 
 执行前一次性完成，任一失败即返回且不触碰文件与远端：
 
-1. `runbook.yml` 存在；**任何未知字段直接报错**，已删掉的字段会给出改法提示（`deploy.local` → "taken from project.start"、`db_file` / `backup_dir` → "deploy does not manage databases"、`migrate` → "deploy does not run migrations"、`branch` → "deploy follows the checked-out branch"、`install_args` → "always bun install --frozen-lockfile" 等），不做兼容。
-2. `mode` ∈ `local` / `remote`；`level` ∈ `patch` / `minor` / `major`；`bump` 必须显式写 `true` / `false`；升版本的文件由布局推导（workspace `apps/server/package.json`、single 根 `package.json`）。
+1. `runbook.yml` 存在；**任何未知字段直接报错**，已删掉的字段会给出改法提示（`deploy.mode` → "declare deploy.local or deploy.remote"、`deploy.level` → "renamed to deploy.bump"、`db_file` / `backup_dir` → "deploy does not manage databases"、`migrate` → "deploy does not run migrations"、`branch` → "deploy follows the checked-out branch"、`install_args` → "always bun install --frozen-lockfile" 等），不做兼容。
+2. `deploy.local` 与 `deploy.remote` 只能声明一个（都不声明报错，同时声明报错）；`bump` ∈ `patch` / `minor` / `major` / `none`，必须显式写；升版本的文件由布局推导（workspace `apps/server/package.json`、single 根 `package.json`）。
 3. 命令条目不能为空字符串（写成空会报 `deploy.run[n] is empty`）。
 4. `project.start` 的 `port`（1–65535）与 `health_path`（以 `/` 开头且无空白/引号）必须可用，两种模式都读它。
-5. `mode: local`：按 `-m production` 起进程（`NODE_ENV=production`，Bun 自动加载 `.env.production`，缺文件不报错），端口与健康路径取 `project.start`，健康预算固定 10s。
-6. `mode: remote`：要求 `remote.host` / `remote.app_dir` / `remote.service`，三个字符串字段禁止空白、引号与 shell 元字符；`remote.run` 可空。
+5. `deploy.local`：按 `-m production` 起进程（`NODE_ENV=production`，Bun 自动加载 `.env.production`，缺文件不报错），端口与健康路径取 `project.start`，健康预算固定 10s。
+6. `deploy.remote`：要求 `remote.host` / `remote.app_dir` / `remote.service`，三个字符串字段禁止空白、引号与 shell 元字符；`remote.run` 可空。
 7. 依赖预检：本机 `git`，`local` 额外 `bun`，`remote` 额外 `ssh` 与 `curl`。
 
 ## 执行行为
 
-| 阶段 | `mode: local` | `mode: remote` |
+| 阶段 | `deploy.local` | `deploy.remote` |
 |------|---------------|----------------|
-| 版本递增 | `deploy.bump: true` 时纯 Go 递增布局对应的 `package.json` 并提交 `chore(release): vX.Y.Z` | 同左 |
+| 版本递增 | `deploy.bump` 不是 `none` 时纯 Go 递增布局对应的 `package.json` 并提交 `chore(release): vX.Y.Z` | 同左 |
 | 本地预检 | `deploy.run` 逐条在项目根执行，失败即中止 | 同左 |
 | 发布 | `runbook down` 语义停旧进程 → 以 `NODE_ENV=production`、`PORT=<project.start.port>` 起 `bun <entry>` → 轮询健康检查（10s） | 服务器上整仓克隆的 pull → 装依赖 → `remote.run` → 重启 → 健康检查（30s），**不上传任何文件** |
 
@@ -86,8 +85,8 @@ deploy:
 ```bash
 runbook init                     # 首次生成 runbook.yml
 runbook deploy -n                # 预演计划
-runbook deploy                   # 按 deploy.mode / deploy.level 执行
-runbook dp minor                 # 位置参数覆盖版本级别
+runbook deploy                   # 按 deploy.bump 执行
+runbook dp minor                 # 位置参数覆盖 bump 级别
 runbook dp --push                # 领先上游时先 push 再部署
 runbook dp --hard                # 服务器有本地改动时重置到 origin/<branch>
 ```
