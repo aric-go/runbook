@@ -5,7 +5,7 @@ description: 读取 runbook.yml 完成版本递增、本地预检与本机/远�
 
 # deploy
 
-读取项目根 `runbook.yml` 的 `deploy:` 段（并按 `project.layout` 决定默认值），一次性完成配置与依赖校验，再按模式执行「版本号递增 → `deploy.run` 本地预检 → 本机重启 / 服务器 pull 重启」。不读取任何部署环境变量。
+读取项目根 `runbook.yml` 的 `deploy:` 段（并按 `project.layout` 决定默认值），一次性完成配置与依赖校验，再按目标执行「版本号递增 → `deploy.run` 本地构建/预检 → 本机重启 / 服务器 pull → `remote.run` → 重启」。不读取任何部署环境变量。
 
 deploy 只管"取代码 → 装依赖 → 跑项目给的命令 → 重启 → 探健康"，**不感知应用层**：不改库、不备份、不迁移、不拼构建参数，这些一律写进 `run`。
 
@@ -34,7 +34,7 @@ runbook dp minor
 ```yaml
 deploy:
   bump: patch                    # patch | minor | major | none，可被位置参数覆盖
-  run: []                        # 本地预检命令，如 [bunx tsc --noEmit]；产物不上传
+  run: []                        # 本地构建/预检，如 [bun run build]；产物不上传
   local: {}                      # 声明哪一段就部署到哪：本机部署（没有别的输入）
   # remote:                      # 声明这一段 = 部署到服务器，四个字段，别的都推导
     host: prod                   # ssh 别名
@@ -65,7 +65,7 @@ deploy:
 | 阶段 | `deploy.local` | `deploy.remote` |
 |------|---------------|----------------|
 | 版本递增 | `deploy.bump` 不是 `none` 时纯 Go 递增布局对应的 `package.json` 并提交 `chore(release): vX.Y.Z` | 同左 |
-| 本地预检 | `deploy.run` 逐条在项目根执行，失败即中止 | 同左 |
+| 本地构建/预检 | `deploy.run` 逐条在项目根执行，失败即中止（产物不上传） | 同左 |
 | 发布 | `runbook down` 语义停旧进程 → 以 `NODE_ENV=production`、`PORT=<project.start.port>` 起 `bun <entry>` → 轮询健康检查（10s） | 服务器上整仓克隆的 pull → 装依赖 → `remote.run` → 重启 → 健康检查（30s），**不上传任何文件** |
 
 远端流水线（固定五步，没有可配置分支）：

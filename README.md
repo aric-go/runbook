@@ -252,7 +252,7 @@ runbook i -f          # 覆盖已存在的文件
 读取项目根 `runbook.yml` 的 `deploy:` 段，校验后执行「版本号递增 → `deploy.run` 本地预检 → 本机重启 / 服务器 pull 重启」：
 
 - 版本递增：文件由 `project.layout` 推导——workspace 是 `apps/server/package.json`，single 是根 `package.json`——递增后提交 `chore(release): vX.Y.Z`；`bump` 一个键就是目标级别（`patch` / `minor` / `major`），写 `none` 跳过递增。
-- `deploy.run` 非空时在项目根顺序执行，作为本地预检（其产物不上传，远端构建用 `remote.run`）。
+- 分工固定：**本地负责构建/预检，远端只负责把服务跑起来**。`deploy.run` 在本机顺序执行（如 `bun run build`、`bunx tsc --noEmit`），产物不上传，所以目标机需要的编译（如 Tailwind 产物不进 git）写在 `remote.run`。
 - 目标就是 `deploy` 段里声明的那个子段，且只能声明一个：`deploy.local` 或 `deploy.remote`。
 - `deploy.local`：本机部署，没有别的输入——复用 `internal/proc` 以 `NODE_ENV=production`（即 `-m production`，会加载 `.env.production`）重启后端并轮询健康检查，端口与健康路径取 `project.start`。
 - `deploy.remote`：服务器上保留一份整仓 git 克隆，**不上传任何文件**。要配的只有 4 个字段——`host` / `app_dir` / `service` / `run`，其余全部推导：
@@ -260,7 +260,7 @@ runbook i -f          # 覆盖已存在的文件
 ```yaml
 deploy:
   bump: patch                      # patch | minor | major | none
-  run: []                          # 本地预检
+  run: []                          # 本地构建/预检（产物不上传）
   remote:                          # 声明这一段 = 部署到服务器（本机部署写 local: {}）
     host: aly1                     # ssh 别名
     app_dir: /srv/hono-cms         # 服务器上已有的克隆（不会自动 clone）

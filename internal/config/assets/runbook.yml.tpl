@@ -28,7 +28,7 @@ project:
 
 deploy:
   bump: patch                          # patch | minor | major | none（none = 不递增版本）
-  run: []                              # 部署前本地预检，如 [bunx tsc --noEmit]；产物不上传
+  run: []                              # 本地构建/预检（产物不上传）；目标机需要编的东西写 remote.run
 
   # 目标就是这里声明的段，只能有一个：
   #   deploy.local  —— 在本机重启服务，没有别的输入（端口/健康路径取 project.start）

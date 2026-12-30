@@ -87,7 +87,7 @@
 | `project.check.steps: [...]` | `project.check.run: [...]` | 0..n 条，空列表跳过 |
 | `project.check.smoke: true` | `project.check.smoke: { enabled: true, ... }` | `smoke` 段必须存在 |
 | `project.check.env` / `port` / `timeout` | `project.check.smoke.mode` / `.port` / `.timeout` | 参数，带默认 |
-| `deploy.build_script: "..."` | `deploy.run: [...]` | 本地预检，0..n 条 |
+| `deploy.build_script: "..."` | `deploy.run: [...]` | 本地构建/预检，0..n 条；目标机需要的编译写 `remote.run` |
 | `deploy.remote.build_script` | `deploy.remote.run: [...]` | pull 之后、重启之前 |
 | `deploy.remote.migrate_script: "..."` | `deploy.remote.run: [...]` | 迁移没有特权，就是一条命令（§11 已删除 `remote.migrate`） |
 
