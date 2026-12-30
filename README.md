@@ -244,7 +244,7 @@ runbook init          # 生成 runbook.yml；已存在时报错
 runbook i -f          # 覆盖已存在的文件
 ```
 
-生成文件按子命令分段：`project:`（`layout` / `dev.run` / `start` / `check.run` + `check.smoke`）与 `deploy:`（`mode` / `level` / `bump` / `run` / `version_file` / `local`，远端示例以注释给出），不含 `version` 字段；文件随项目进 git，只放非敏感配置，凭据留在被 gitignore 的 `.env.production`。
+生成文件按子命令分段：`project:`（`layout` / `dev.run` / `start` / `check.run` + `check.smoke`）与 `deploy:`（`mode` / `level` / `bump` / `run` / `version_file`，远端只留 4 个字段，示例以注释给出），不含 `version` 字段；文件随项目进 git，只放非敏感配置，凭据留在被 gitignore 的 `.env.production`。
 
 | Flag | 说明 |
 | --- | --- |
@@ -256,18 +256,34 @@ runbook i -f          # 覆盖已存在的文件
 
 - 版本递增：按 `deploy.version_file`（workspace 缺省 `apps/web/package.json`，single 缺省 `package.json`）递增并提交 `chore(release): vX.Y.Z`；`deploy.bump: false` 可跳过。
 - `deploy.run` 非空时在项目根顺序执行，作为本地预检（其产物不上传，远端构建用 `remote.run`）。
-- `mode: local`：复用 `internal/proc` 以 `NODE_ENV=production` 重启后端并轮询健康检查。
-- `mode: remote`：服务器上保留一份整仓 git 克隆（`deploy.remote.app_dir`），**不上传任何文件**，流水线为：
-  1. 校验本地分支已 push：无 upstream / 落后上游 / 领先上游（未加 `--push`）都会中止；加 `--push` 则先 `git push origin HEAD:<branch>`。
-  2. 预检远端：`app_dir` 必须是已有克隆（不会自动 clone），并检查 `git` / `curl` / `bun` / `sqlite3` 是否就位。
-  3. `git fetch --prune origin` + `git merge --ff-only origin/<branch>`（`--hard` 改为 `reset --hard`），失败时打印远端 `git status --porcelain`。
-  4. 校验远端 `HEAD` 与本地 `HEAD` 一致，不一致即中止。
-  5. `bun install <install_args>`（默认 `--frozen-lockfile`，置空则跳过）、可选 `remote.run`。
-  6. 按 `db_file` 用 `sqlite3 .backup` 备份库（`backup_dir` 相对挂 `app_dir` 下，绝对原样使用）→ 带 `DATABASE_FILE=` 执行 `remote.migrate` → `systemctl restart <service>` → 轮询健康检查。
-  - `remote.run` / `remote.migrate` 以多行冒烟安全的脚本下发（`set -eu` + `cd app_dir` + 逐条命令），任一命令失败即中止，`systemctl restart` 不会执行。
-  7. 输出 old/new commit 与回滚命令（`git reset --hard <old> && systemctl restart <service>`）。
-  - 运行期数据（库、上传目录、`.env.production`）由项目 `.gitignore` 保证不被 git 管，不再需要 rsync 排除清单。
-  - 任何未知字段（含已删除的 `deploy.target` / `deploy.web_dist` / `deploy.remote.src` / `build_script` / `migrate_script` 等）都会在加载 `runbook.yml` 时报错，不做兼容。
+- `mode: local`：复用 `internal/proc` 以 `NODE_ENV=production` 重启后端并轮询健康检查；端口与健康路径取 `project.start`，布局声明了 `env_file` 时就要求它存在。
+- `mode: remote`：服务器上保留一份整仓 git 克隆，**不上传任何文件**。要配的只有 4 个字段——`host` / `app_dir` / `service` / `run`，其余全部推导：
+
+```yaml
+deploy:
+  mode: remote
+  level: patch
+  bump: true
+  run: []                          # 本地预检
+  version_file: package.json
+  remote:
+    host: aly1                     # ssh 别名
+    app_dir: /srv/hono-cms         # 服务器上已有的克隆（不会自动 clone）
+    service: hono-cms              # systemd unit
+    run:                           # pull 之后、重启之前逐条执行
+      - bun run css:build
+      - DATABASE_FILE=/var/lib/hono-cms/app.sqlite3 bun db/migrate.ts
+```
+
+  流水线固定五步：
+  1. 校验当前检出的分支已 push：无 upstream / 落后上游 / 领先上游（未加 `--push`）都会中止；`--push` 先 `git push origin HEAD:<branch>`。分支不配置，永远跟随当前检出。
+  2. 预检远端：`app_dir` 必须是已有克隆（不会自动 clone），并检查 `git` / `curl` / `bun` 就位。
+  3. `git fetch --prune origin` + `git merge --ff-only origin/<branch>`（`--hard` 改为 `reset --hard`），随后校验远端 `HEAD` 与本地 `HEAD` 一致。
+  4. `bun install --frozen-lockfile`（固定命令，不配置参数与镜像）→ `remote.run` 以多行安全脚本下发（`set -eu` + `cd app_dir` + 逐条命令），任一命令失败即中止，不会重启。
+  5. `systemctl restart <service>` → 轮询 `project.start.health_path`（30s 预算）→ 输出 old/new commit 与回滚命令（`git reset --hard <old> && systemctl restart <service>`）。
+- deploy 不感知数据库：备份、迁移都是项目自己写的 `run` 命令（上面示例里的 `sqlite3 .backup` 和 `db/migrate.ts` 就在 `remote.run` 里），工具只负责"跑命令、失败即停"，不为任何应用层动作留配置位。
+- 运行期数据（库、上传目录、`.env.production`）由项目 `.gitignore` 保证不被 git 管，因此不需要 rsync 排除清单。
+- 任何未知字段（含已删除的 `deploy.local` / `deploy.target` / `deploy.web_dist` / `deploy.remote.src` / `db_file` / `backup_dir` / `migrate` / `branch` / `public_url` / `api_port` / `health_path` / `health_timeout` / `install_args` / `bun_registry` 等）都会在加载 `runbook.yml` 时报错，不做兼容。
 - `-n/--dry-run` 只做配置与依赖预检并打印计划，不产生副作用；不再读取任何 `DEPLOY_*` / `BUN_REGISTRY` / `API_PORT` 环境变量。
 
 ```sh

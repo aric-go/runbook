@@ -112,10 +112,11 @@ commands:
       version file and run deploy.run (local preflight commands), then deploy according to mode.
       Mode local restarts the service on this machine.
       Mode remote assumes deploy.remote.app_dir is an existing git clone on the server and
-      only updates it: verify the local branch is pushed, pull (ff-only, or --hard), run
-      bun install, run deploy.remote.run, back up the SQLite database, run
-      deploy.remote.migrate, restart systemd, poll the health path and finally check
-      that the server HEAD equals the local HEAD. No files are uploaded.
+      only updates it: verify the checked-out branch is pushed, pull (ff-only, or --hard),
+      bun install --frozen-lockfile, run deploy.remote.run, restart systemd, poll the health
+      path and check that the server HEAD equals the local HEAD. No files are uploaded and
+      deploy knows nothing about databases: backups and migrations are run commands.
+      Port and health path come from project.start, the branch from the current checkout.
       No deployment environment variables are read.
     dry_run: "Print the deploy plan without making changes"
     dry_run_notice: "dry-run: no changes will be made"

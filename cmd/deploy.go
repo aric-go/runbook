@@ -56,10 +56,7 @@ func newDeployCmd() *cobra.Command {
 			case "local":
 				deps = append(deps, "bun")
 			case "remote":
-				deps = append(deps, "ssh")
-				if cfg.Remote.PublicURL != "" {
-					deps = append(deps, "curl")
-				}
+				deps = append(deps, "ssh", "curl")
 			}
 			programs, err := lookPathAll(deps)
 			if err != nil {
@@ -360,15 +357,16 @@ func (r *deployRunner) bumpVersion() error {
 }
 
 func (r *deployRunner) deployLocal() error {
-	l := r.cfg.Local
+	port, healthPath := r.layout.Port, r.layout.HealthPath
+	const healthTimeout = 10 * time.Second
 	pidFile := r.layout.PidAbs(r.root)
 	logFile := r.layout.LogAbs(r.root)
-	healthURL := fmt.Sprintf("http://localhost:%d%s", l.APIPort, l.HealthPath)
+	healthURL := fmt.Sprintf("http://localhost:%d%s", port, healthPath)
 
-	r.step("restart backend (production, port %d)", l.APIPort)
+	r.step("restart backend (production, port %d)", port)
 	if r.dryRun {
 		r.printCommand("runbook", "down")
-		r.printCommand("runbook", "start", "-p", strconv.Itoa(l.APIPort), "--prod", "-H", l.HealthPath, "-t", l.HealthTimeout.String())
+		r.printCommand("runbook", "start", "-p", strconv.Itoa(port), "--prod", "-H", healthPath, "-t", healthTimeout.String())
 		return nil
 	}
 	if _, err := proc.Stop(proc.StopOptions{PidFile: pidFile, Grace: 500 * time.Millisecond, Diag: r.errOut}); err != nil {
@@ -378,11 +376,11 @@ func (r *deployRunner) deployLocal() error {
 		Dir:       r.layout.StartAbs(r.root),
 		Program:   r.programs["bun"],
 		Args:      []string{r.layout.Entry},
-		Env:       append(os.Environ(), "PORT="+strconv.Itoa(l.APIPort), "NODE_ENV=production"),
+		Env:       append(os.Environ(), "PORT="+strconv.Itoa(port), "NODE_ENV=production"),
 		PidFile:   pidFile,
 		LogFile:   logFile,
 		HealthURL: healthURL,
-		Timeout:   l.HealthTimeout,
+		Timeout:   healthTimeout,
 		Interval:  250 * time.Millisecond,
 		Diag:      r.errOut,
 	})
@@ -401,19 +399,9 @@ func (r *deployRunner) deployLocal() error {
 // machine has already published.
 func (r *deployRunner) deployRemote() error {
 	rm := r.cfg.Remote
-	branch := rm.Branch
-	if branch == "" {
-		b, err := r.localBranch()
-		if err != nil {
-			return err
-		}
-		branch = b
-	} else if local, err := r.localBranch(); err != nil {
+	branch, err := r.localBranch()
+	if err != nil {
 		return err
-	} else if local != branch {
-		// The push check reads @{u} of the checked-out branch, so pinning another
-		// branch in runbook.yml would silently deploy something else.
-		return fmt.Errorf("deploy.remote.branch is %q but %q is checked out; check out %q or leave branch empty to follow the current branch", branch, local, branch)
 	}
 	r.step("deploy %s -> %s:%s", branch, rm.Host, rm.AppDir)
 
@@ -475,15 +463,12 @@ func (r *deployRunner) deployRemote() error {
 		r.ok("server checked out %s", shortSHA(newHead))
 	}
 
-	if rm.InstallArgs != "" {
-		r.step("install remote dependencies")
-		script := bunOnPath() + "cd " + rm.AppDir + " && bun install " + rm.InstallArgs + " --registry=" + rm.BunRegistry
-		if err := r.sshRun(rm.Host, script); err != nil {
-			return err
-		}
-		if !r.dryRun {
-			r.ok("remote dependencies ready")
-		}
+	r.step("install remote dependencies")
+	if err := r.sshRun(rm.Host, bunOnPath()+"cd "+rm.AppDir+" && bun install --frozen-lockfile"); err != nil {
+		return err
+	}
+	if !r.dryRun {
+		r.ok("remote dependencies ready")
 	}
 
 	if len(rm.Run) > 0 {
@@ -493,29 +478,6 @@ func (r *deployRunner) deployRemote() error {
 		}
 		if !r.dryRun {
 			r.ok("remote commands done")
-		}
-	}
-
-	if rm.DBFile != "" {
-		if err := r.backupRemoteDB(rm); err != nil {
-			return err
-		}
-	}
-	if len(rm.Migrate) > 0 {
-		r.step("run deploy.remote.migrate")
-		commands := rm.Migrate
-		if rm.DBFile != "" {
-			prefix := "DATABASE_FILE=" + rm.DBFile + " "
-			commands = make([]string, len(rm.Migrate))
-			for i, command := range rm.Migrate {
-				commands[i] = prefix + command
-			}
-		}
-		if err := r.sshRun(rm.Host, remoteScript(rm.AppDir, commands)); err != nil {
-			return err
-		}
-		if !r.dryRun {
-			r.ok("migrations applied")
 		}
 	}
 
@@ -531,11 +493,6 @@ func (r *deployRunner) deployRemote() error {
 	}
 	if !r.dryRun {
 		r.ok("remote backend healthy")
-	}
-
-	if rm.PublicURL != "" {
-		r.step("verify public endpoint %s%s", rm.PublicURL, rm.HealthPath)
-		r.runAllowFail("curl", "-fsS", "-m", "6", rm.PublicURL+rm.HealthPath)
 	}
 
 	if !r.dryRun && newHead != "" {
@@ -558,13 +515,7 @@ func (r *deployRunner) preflightRemote(rm config.RemoteConfig) error {
 		return fmt.Errorf("deploy.remote.app_dir %s is not a git clone on %s; clone it once, e.g. ssh %s 'git clone <repo-url> %s', then add the gitignored .env.production and the systemd unit %s",
 			rm.AppDir, rm.Host, rm.Host, rm.AppDir, rm.Service)
 	}
-	bins := []string{"git", "curl"}
-	if rm.InstallArgs != "" || len(rm.Run) > 0 {
-		bins = append(bins, "bun")
-	}
-	if rm.DBFile != "" {
-		bins = append(bins, "sqlite3")
-	}
+	bins := []string{"git", "curl", "bun"}
 	var script strings.Builder
 	for _, b := range bins {
 		fmt.Fprintf(&script, "command -v %s >/dev/null || { echo 'missing on server: %s' >&2; exit 1; }; ", b, b)
@@ -633,40 +584,16 @@ func (r *deployRunner) countCommits(revRange string) (int, error) {
 	return strconv.Atoi(out)
 }
 
-// backupRemoteDB snapshots the server-side SQLite file before migrations run.
-// sqlite3's .backup is WAL-safe, unlike a plain cp of the database file.
-func (r *deployRunner) backupRemoteDB(rm config.RemoteConfig) error {
-	// Relative backup_dir lives under app_dir; an absolute one is used as-is so
-	// backups can sit on the same persistent disk as the database.
-	backupDir := strings.TrimSuffix(rm.BackupDir, "/")
-	if backupDir == "" {
-		backupDir = "backups"
-	}
-	if !strings.HasPrefix(backupDir, "/") {
-		backupDir = rm.AppDir + "/" + backupDir
-	}
-	stamp := time.Now().UTC().Format("20060102-150405")
-	dest := backupDir + "/app-" + stamp + ".sqlite3"
-	r.step("backup remote database -> %s", dest)
-	script := "mkdir -p -- " + backupDir + ` && sqlite3 ` + rm.DBFile + ` ".backup ` + dest + `"`
-	if err := r.sshRun(rm.Host, script); err != nil {
-		return err
-	}
-	if !r.dryRun {
-		r.ok("database backed up")
-	}
-	return nil
-}
-
 func (r *deployRunner) waitRemoteHealth(rm config.RemoteConfig) error {
-	url := fmt.Sprintf("http://localhost:%d%s", rm.APIPort, rm.HealthPath)
+	const timeout = 30 * time.Second
+	url := fmt.Sprintf("http://localhost:%d%s", r.layout.Port, r.layout.HealthPath)
 	script := "curl -fsS -m 2 " + url
 	r.step("health check %s", url)
 	if r.dryRun {
 		r.printSSH(rm.Host, script)
 		return nil
 	}
-	deadline := time.Now().Add(rm.HealthTimeout)
+	deadline := time.Now().Add(timeout)
 	var lastErr error
 	for {
 		lastErr = r.sshQuiet(rm.Host, script)
@@ -674,7 +601,7 @@ func (r *deployRunner) waitRemoteHealth(rm config.RemoteConfig) error {
 			return nil
 		}
 		if !time.Now().Before(deadline) {
-			return fmt.Errorf("remote health check failed after %s: %w", rm.HealthTimeout, lastErr)
+			return fmt.Errorf("remote health check failed after %s: %w", timeout, lastErr)
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
@@ -686,10 +613,10 @@ func bunOnPath() string {
 	return `{ command -v bun >/dev/null || export PATH="/usr/local/bin:$PATH"; } && `
 }
 
-// remoteScript builds the multi-line script run over ssh for deploy.remote.run
-// and deploy.remote.migrate: fail fast, make bun reachable for non-interactive
-// ssh shells, change into app_dir once, then run each command on its own line so
-// && and pipes inside an entry keep working.
+// remoteScript builds the multi-line script run over ssh for deploy.remote.run:
+// fail fast, make bun reachable for non-interactive ssh shells, change into
+// app_dir once, then run each command on its own line so && and pipes inside an
+// entry keep working.
 func remoteScript(appDir string, commands []string) string {
 	var b strings.Builder
 	b.WriteString("set -eu\n")

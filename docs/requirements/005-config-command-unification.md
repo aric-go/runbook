@@ -2,6 +2,7 @@
 
 > 状态：已实施（2026-12-30）
 > 决策点按"建议"列执行（D1 字段名统一为 `run`、D2 不做 tasks 表、D3 未知键直接报错、D4 行为开关显式、D5 不做兼容层、D6 `remote.migrate` 同样接受列表、D7 零配置项目的默认值只保留 `dev`）
+> 同日第二轮（§11）：deploy 继续瘦身——只保留 `host` / `app_dir` / `service` / `run`，删除 `deploy.local` 与所有应用层字段（库、备份、迁移、install 参数、registry、公网验收）。
 > 前置文档：003-deploy-git-pull.md、004-check-and-ps.md
 > 样例工程：~/github/aric-tpls/hono-cms-bun-starter
 
@@ -71,7 +72,7 @@
 1. 未知键报错：`runbook.yml has unknown keys: project.dev.script (renamed to project.dev.run)`。
 2. 值形状严格：`run: [42]` 报错而不是强转成 `"42"`；空字符串条目报 `deploy.run[1] is empty`。
 3. 行为开关必须显式：`deploy.bump`、`project.check.smoke`、`project.check.smoke.enabled` 缺省即报错。
-4. 只有纯参数保留默认（`timeout` / `port` / `install_args` / `level` / `health_timeout` / `bun_registry`），且模板逐行写明默认值。
+4. 只有纯参数保留默认（`smoke.env` / `.port` / `.timeout` / `deploy.level`），且模板逐行写明默认值；其余"能推导的"一律不配置（见 §11）。
 
 
 ***
@@ -88,7 +89,7 @@
 | `project.check.env` / `port` / `timeout` | `project.check.smoke.env` / `.port` / `.timeout` | 参数，带默认 |
 | `deploy.build_script: "..."` | `deploy.run: [...]` | 本地预检，0..n 条 |
 | `deploy.remote.build_script` | `deploy.remote.run: [...]` | pull 之后、重启之前 |
-| `deploy.remote.migrate_script: "..."` | `deploy.remote.migrate: [...]` | 带 `DATABASE_FILE=` 前缀 |
+| `deploy.remote.migrate_script: "..."` | `deploy.remote.run: [...]` | 迁移没有特权，就是一条命令（§11 已删除 `remote.migrate`） |
 
 删除且不再提示的字段：`deploy.target`、`deploy.web_dist`、`deploy.remote.src`、`deploy.remote.excludes`、`deploy.remote.rsync_delete`、`deploy.remote.web_dir`（003 已从模型中移除，本次连"友好提示"一起去掉，归入未知键报错）。
 
@@ -128,18 +129,14 @@ deploy:
   remote:
     host: aly1
     app_dir: /srv/hono-cms
-    branch: ""
     service: hono-cms
-    public_url: https://example.com
-    api_port: 3210
-    health_path: /api/health
-    health_timeout: 30s
-    install_args: --frozen-lockfile
-    run: [bun run css:build]
-    db_file: /var/lib/hono-cms/app.sqlite3
-    backup_dir: /srv/hono-cms/backups
-    migrate: [bun db/migrate.ts]
+    run:
+      - bun run css:build
+      - mkdir -p /srv/hono-cms/backups && sqlite3 /var/lib/hono-cms/app.sqlite3 ".backup /srv/hono-cms/backups/app-$(date +%Y%m%d-%H%M%S).sqlite3"
+      - DATABASE_FILE=/var/lib/hono-cms/app.sqlite3 bun db/migrate.ts
 ```
+
+（上面的 `remote` 是 §11 之后的最终形态：端口、健康路径、分支、install 参数都不再配置。）
 
 ### 4.3 显式 vs 默认
 
@@ -151,7 +148,10 @@ deploy:
 | `project.dev.run` | 报错（存在 `runbook.yml` 时） | 猜测 `package.json` 的 `dev` 就是隐式 |
 | `run` 列表缺省 | 空列表 | "没有命令要跑"是唯一自然读法，不涉及猜测 |
 | `smoke.env` / `.port` / `.timeout` | `production` / `0` / `20s` | 纯参数，模板写明 |
-| `deploy.level` / `health_timeout` / `install_args` / `bun_registry` | `patch` / `10s`·`30s` / `--frozen-lockfile` / npmmirror | 纯参数，模板写明 |
+| `deploy.level` | `patch` | 纯参数，模板写明 |
+| deploy 的健康预算 | local `10s`、remote `30s` | 固定常量，不开放配置 |
+| deploy 的依赖安装 | `bun install --frozen-lockfile` | 固定命令，不开放参数与镜像 |
+| deploy 的远端端口 / 健康路径 / 分支 | 取 `project.start` 与当前检出 | 已在别处声明，重复配置必然漂移 |
 
 
 ***
@@ -180,7 +180,7 @@ deploy:
 
 * `dev`：不再 `exec.LookPath("bun")`；无 `runbook.yml` 时用 `config.DefaultDevRun`（`bun run dev`），有配置时必须由 `project.dev.run` 指定。
 * `check`：`cfg.Run` + `cfg.Smoke.*`；汇总文案 `N commands`；flag 仍可覆盖（flag > 配置 > 默认）。
-* `deploy`：本地 `deploy.run` 走 `shell.Each`；远端 `remote.run` / `remote.migrate` 由新的 `remoteScript(appDir, commands)` 组装多行脚本：
+* `deploy`：本地 `deploy.run` 走 `shell.Each`；远端只剩 `remote.run` 一段（§11 删掉了 `remote.migrate`），由 `remoteScript(appDir, commands)` 组装多行脚本：
 
 ```
 set -eu
@@ -243,7 +243,7 @@ cd <app_dir>
 
 **样例工程 hono-cms-bun-starter**
 
-* `runbook.yml` 按 §4.2 改写（`dev.run`、`check.run` + `smoke` 对象、`deploy.run: []`、`remote.run` / `remote.migrate` 列表）；`justfile` 无需改动（`ps` / `check` 仍调 `runbook ps` / `runbook check`）。
+* `runbook.yml` 按 §4.2 改写（`dev.run`、`check.run` + `smoke` 对象、`deploy.run: []`、`remote` 只留四个字段，备份与迁移写成 `remote.run` 命令）；`justfile` 无需改动（`ps` / `check` 仍调 `runbook ps` / `runbook check`）。
 
 
 ***
@@ -252,7 +252,7 @@ cd <app_dir>
 
 1. `go build ./...`、`go vet ./...`、`go test ./...`、`gofmt -l .` 全部干净；Windows / Linux 交叉编译通过。
 2. 样例工程 `runbook check` 端到端通过，输出 `N commands, smoke ok on :PORT`。
-3. 样例工程 `runbook deploy -n` 打印本地命令与远端 heredoc 脚本，`remote.run` / `remote.migrate` 各是一条多行脚本。
+3. 样例工程 `runbook deploy -n` 打印本地命令与远端 heredoc 脚本，顺序为 pull → install → `remote.run` → restart → 健康检查，没有任何 db/migrate/公网探测步骤。
 4. 样例工程 `runbook dev` 前台起服务，`SIGINT` 后整个进程组退出、端口释放。
 5. 故意写错字段（`project.dev.script`、`run: [a, b]`、缺 `smoke`）都被拒绝并给出可执行的错误信息。
 6. `pnpm docs:build` 通过。
@@ -273,3 +273,84 @@ runbook check && runbook deploy -n
 ```
 
 遇到报错时的读法：`unknown keys` → 字段名写错或被删除；`must be set` → 行为开关没写；`has N commands` → `dev` 写了多条；`is empty` → 列表里有空串。
+
+***
+
+## 11. 第二轮：deploy 只保留必要配置
+
+### 11.1 触发
+
+用户在样例工程上连续指出两件事：
+
+1. `remote` 里的 `db_file` / `backup_dir` / `migrate` —— "这些都不是这个 cmd 需要关心的问题"。
+2. 整段 `remote` 有十来个字段 —— "我不要这么多配置，我只希望这个过程变得很清晰就行"。
+
+结论：deploy 的职责边界收窄为**取代码 → 装依赖 → 跑项目给的命令 → 重启 → 探健康**，任何"应用怎么构建 / 库在哪 / 怎么备份"都不进 deploy 的模型。
+
+### 11.2 删除与推导
+
+| 字段 | 处置 | 依据 |
+| --- | --- | --- |
+| `deploy.local`（`api_port` / `health_path` / `health_timeout` / `env_file`） | 整段删除 | 端口与健康路径取 `project.start`；健康预算固定 10s；`env_file` 只在布局声明时要求存在 |
+| `remote.branch` | 删除 | 永远跟随当前检出分支（`localBranch()`），配置只会和 HEAD 不一致 |
+| `remote.public_url` | 删除 | 只探服务自身健康路径，公网可达性不是部署的前置条件 |
+| `remote.api_port` / `health_path` / `health_timeout` | 删除 | 取 `project.start.port` / `.health_path`；预算固定 30s |
+| `remote.install_args` | 删除 | 固定 `bun install --frozen-lockfile`，跳过安装没有正当场景 |
+| `remote.bun_registry` | 删除 | 用服务器默认 registry，镜像属于机器配置而非项目配置 |
+| `remote.db_file` / `backup_dir` / `migrate` | 删除 | deploy 不管理数据库；备份与迁移写成 `remote.run` 里的一条命令（自己带 `DATABASE_FILE=`） |
+
+删除后 `remote` 只剩 `host` / `app_dir` / `service` / `run`；`deploy` 只剩 `mode` / `level` / `bump` / `run` / `version_file` / `remote`。
+
+### 11.3 迁移示例（hono-cms-bun-starter）
+
+删除前：
+
+```yaml
+  remote:
+    branch: ""
+    public_url: https://example.com
+    api_port: 3210
+    health_path: /api/health
+    health_timeout: 30s
+    install_args: --frozen-lockfile
+    run: [bun run css:build]
+    db_file: /var/lib/hono-cms/app.sqlite3
+    backup_dir: /srv/hono-cms/backups
+    migrate: [bun db/migrate.ts]
+```
+
+删除后：
+
+```yaml
+  remote:
+    host: aly1
+    app_dir: /srv/hono-cms
+    service: hono-cms
+    run:
+      - bun run css:build
+      - mkdir -p /srv/hono-cms/backups && sqlite3 /var/lib/hono-cms/app.sqlite3 ".backup /srv/hono-cms/backups/app-$(date +%Y%m%d-%H%M%S).sqlite3"
+      - DATABASE_FILE=/var/lib/hono-cms/app.sqlite3 bun db/migrate.ts
+```
+
+十行配置变四行，`deploy -n` 的输出也从"backup → migrate → restart"变成一条干净的 `remote.run` heredoc。
+
+### 11.4 旧字段的报错提示
+
+`keyHints` 直接给出改法，避免"字段没了但不知道为什么"：
+
+| 旧键 | 提示 |
+| --- | --- |
+| `deploy.local` | removed, taken from project.start |
+| `remote.branch` | deploy follows the checked-out branch |
+| `remote.public_url` | deploy only probes the service health path |
+| `remote.api_port` / `health_path` | taken from `project.start.port` / `.health_path` |
+| `remote.health_timeout` | fixed at 30s |
+| `remote.install_args` | always `bun install --frozen-lockfile` |
+| `remote.bun_registry` | bun install uses the server default registry |
+| `remote.db_file` / `backup_dir` / `migrate` / `migrate_script` | removed, write it as a `deploy.remote.run` command |
+
+### 11.5 仍然保留的东西（刻意）
+
+- `host` / `app_dir` / `service`：ssh 目标、克隆路径、systemd unit 无法从项目内容推导。
+- `systemctl restart` 与 `bun install` 仍是内建行为：换了进程管理器（supervisor / docker）再谈抽象，现在抽象只会多一层配置。
+- `bump` + `chore(release): vX.Y.Z` 提交：属于 deploy 的版本契约，不在 §11 调整范围。

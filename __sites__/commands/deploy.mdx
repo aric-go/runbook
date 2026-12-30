@@ -7,6 +7,8 @@ description: 读取 runbook.yml 完成版本递增、本地预检与本机/远�
 
 读取项目根 `runbook.yml` 的 `deploy:` 段（并按 `project.layout` 决定默认值），一次性完成配置与依赖校验，再按模式执行「版本号递增 → `deploy.run` 本地预检 → 本机重启 / 服务器 pull 重启」。不读取任何部署环境变量。
 
+deploy 只管"取代码 → 装依赖 → 跑项目给的命令 → 重启 → 探健康"，**不感知应用层**：不改库、不备份、不迁移、不拼构建参数，这些一律写进 `run`。
+
 别名：`dp`
 
 ## 语法
@@ -36,40 +38,30 @@ deploy:
   bump: true                     # 行为开关，必须显式写
   run: []                        # 本地预检命令，如 [bunx tsc --noEmit]；产物不上传
   version_file: apps/web/package.json   # single 布局填 package.json
-  local:
-    api_port: 3300
-    health_path: /health
-    health_timeout: 10s
-    env_file: apps/server/.env.production
-  remote:                        # mode: remote 时使用
+  remote:                        # 仅 mode: remote，四个字段，别的都推导
     host: prod                   # ssh 别名
     app_dir: /srv/app            # 服务器上已有的整仓克隆
-    branch: ""                   # 留空＝本地当前分支
     service: app-api             # systemd unit
-    public_url: https://example.com
-    api_port: 3300
-    health_path: /health
-    health_timeout: 30s
-    bun_registry: https://registry.npmmirror.com
-    install_args: --frozen-lockfile   # 追加到 bun install；置空跳过安装
-    run: [bun run build]         # pull 之后、重启之前
-    db_file: /var/lib/app/app.sqlite3
-    backup_dir: backups
-    migrate: [bun db/migrate.ts] # 带 DATABASE_FILE= 执行，重启前
+    run:                         # pull 之后、重启之前逐条执行
+      - bun run css:build
+      - bun db/migrate.ts        # 迁移就是一条普通命令，deploy 不特殊对待
 ```
 
-`run` / `remote.run` / `remote.migrate` 都是「一条命令或命令列表」，每条原样交给平台 shell（`sh -c`；Windows `cmd /C`），列表顺序执行、失败即停。空列表表示跳过该步骤。
+除这八个字段外没有别的配置位：端口与健康路径取 `project.start`，分支跟随当前检出，`bun install --frozen-lockfile` 与 30s 健康预算都是固定行为。
+
+`run` 与 `deploy.run` / `remote.run` 都是「一条命令或命令列表」，每条原样交给平台 shell（`sh -c`；Windows `cmd /C`），列表顺序执行、失败即停。空列表表示跳过该步骤。
 
 ## 校验规则
 
 执行前一次性完成，任一失败即返回且不触碰文件与远端：
 
-1. `runbook.yml` 存在；**任何未知字段直接报错**（含已删除的 `deploy.target` / `deploy.web_dist` / `deploy.remote.src` / `build_script` / `migrate_script`），不做兼容。
-2. `mode` ∈ `local` / `remote`；`level` ∈ `patch` / `minor` / `major`；`bump` 必须显式写 `true` / `false`。
+1. `runbook.yml` 存在；**任何未知字段直接报错**，已删掉的字段会给出改法提示（`deploy.local` → "taken from project.start"、`db_file` / `backup_dir` / `migrate` → "write it as a deploy.remote.run command"、`branch` → "deploy follows the checked-out branch"、`install_args` → "always bun install --frozen-lockfile" 等），不做兼容。
+2. `mode` ∈ `local` / `remote`；`level` ∈ `patch` / `minor` / `major`；`bump` 必须显式写 `true` / `false`；`version_file` 缺省按布局（workspace `apps/web/package.json`、single `package.json`）。
 3. 命令条目不能为空字符串（写成空会报 `deploy.run[n] is empty`）。
-4. `mode: local`：`local.env_file` 缺省取 `project.start.env_file`（非空时要求存在；single 布局默认不要求），`api_port` / `health_path` / `health_timeout` 缺省取 `project.start` 与 `10s`。
-5. `mode: remote`：要求 `remote.host` / `remote.app_dir` / `remote.service`；远端字符串字段禁止空白、引号与 shell 元字符。
-6. 依赖预检：本机 `git`，`local` 额外 `bun`，`remote` 额外 `ssh`（配置了 `public_url` 再加 `curl`）。
+4. `project.start` 的 `port`（1–65535）与 `health_path`（以 `/` 开头且无空白/引号）必须可用，两种模式都读它。
+5. `mode: local`：布局声明了 `env_file` 时该文件必须存在（错误为 `restarting in production needs <env_file>`），端口与健康路径取 `project.start`，健康预算固定 10s。
+6. `mode: remote`：要求 `remote.host` / `remote.app_dir` / `remote.service`，三个字符串字段禁止空白、引号与 shell 元字符；`remote.run` 可空。
+7. 依赖预检：本机 `git`，`local` 额外 `bun`，`remote` 额外 `ssh` 与 `curl`。
 
 ## 执行行为
 
@@ -77,19 +69,15 @@ deploy:
 |------|---------------|----------------|
 | 版本递增 | `deploy.bump: true` 时纯 Go 递增 `deploy.version_file` 并提交 `chore(release): vX.Y.Z` | 同左 |
 | 本地预检 | `deploy.run` 逐条在项目根执行，失败即中止 | 同左 |
-| 发布 | 按 `project.start` 停旧进程、以 `NODE_ENV=production` 后台启动并轮询健康检查 | 服务器上整仓克隆的 pull + 装依赖 + 远端命令 + 迁移 + 重启，**不上传任何文件** |
-| 公网验收 | — | `public_url` 非空时额外检查 `<public_url><health_path>`，失败仅警告 |
+| 发布 | `runbook down` 语义停旧进程 → 以 `NODE_ENV=production`、`PORT=<project.start.port>` 起 `bun <entry>` → 轮询健康检查（10s） | 服务器上整仓克隆的 pull → 装依赖 → `remote.run` → 重启 → 健康检查（30s），**不上传任何文件** |
 
-远端流水线：
+远端流水线（固定五步，没有可配置分支）：
 
-1. 校验本地分支已 push：无 upstream / 落后上游 / 领先上游（未加 `--push`）都会中止；`--push` 先 `git push origin HEAD:<branch>`。
-2. 预检远端：`app_dir` 必须是已有克隆（不会自动 clone），并检查 `git` / `curl` / 需要时 `bun` / `sqlite3` 是否就位。
-3. `git fetch --prune origin` + `git merge --ff-only origin/<branch>`（`--hard` 改为 `reset --hard`），失败时打印远端 `git status --porcelain`。
-4. 校验远端 `HEAD` 与本地 `HEAD` 一致，不一致即中止。
-5. `bun install <install_args>`（默认 `--frozen-lockfile`，置空跳过）。
-6. 执行 `remote.run`：以多行脚本下发（`set -eu` → 保证 `bun` 可达 → `cd app_dir` → 逐条命令），任一命令失败即中止。
-7. 按 `db_file` 用 `sqlite3 .backup` 备份库（`backup_dir` 相对挂 `app_dir` 下，绝对原样使用）→ 执行 `remote.migrate`（带 `DATABASE_FILE=`）→ `systemctl restart <service>` → 轮询健康检查。
-8. 输出 old/new commit 与回滚命令（`git reset --hard <old> && systemctl restart <service>`）。
+1. 校验当前检出的分支已 push：无 upstream / 落后上游 / 领先上游（未加 `--push`）都会中止；`--push` 先 `git push origin HEAD:<branch>`。
+2. 预检远端：`app_dir` 必须是已有克隆（不会自动 clone），并检查 `git` / `curl` / `bun` 就位。
+3. `git fetch --prune origin` + `git merge --ff-only origin/<branch>`（`--hard` 改为 `reset --hard`），失败时打印远端 `git status --porcelain`；随后校验远端 `HEAD` 与本地 `HEAD` 一致。
+4. `bun install --frozen-lockfile` → `remote.run` 以多行脚本下发（`set -eu` → 保证 `bun` 可达 → `cd app_dir` → 逐条命令），任一命令失败即中止，不会重启。
+5. `systemctl restart <service>` → 轮询 `http://localhost:<project.start.port><project.start.health_path>` → 输出 old/new commit 与回滚命令（`git reset --hard <old> && systemctl restart <service>`）。
 
 - 除 `run` 这类随项目进 git 的受信任命令外，其余外部命令均用参数数组执行，不拼接 shell 字符串。
 - `-n` 会逐条打印本地命令，远端多行脚本以 heredoc 形式展示（`$ ssh host <<'EOF'` … `EOF`）。
@@ -111,6 +99,7 @@ runbook dp --hard                # 服务器有本地改动时重置到 origin/<
 - `runbook.yml` 纳入 git 但仍只存储非敏感配置；密钥、证书等留在 `.env.production` 等被忽略的文件中。
 - 运行期数据（库、上传目录、`.env.production`）由项目 `.gitignore` 保证不被 git 管，不需要任何排除清单。
 - 远端模式依赖目标主机已装 `bun` / `systemctl`，部署用户具备相应权限；先用 `deploy -n` 核对命令再真实执行。
+- 需要备份库、迁移、编译样式这类应用级动作时，写进 `remote.run`（命令里自带所需环境变量，如 `DATABASE_FILE=... bun db/migrate.ts`）；deploy 不做"成功才提交/失败回滚"的额外编排，失败即停，回滚按输出命令手工执行。
 - Windows 上远端模式因缺少 `ssh` 会在依赖预检阶段报错。
 
 ## 相关

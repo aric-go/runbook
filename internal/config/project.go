@@ -68,14 +68,25 @@ func commandsDecodeHook() mapstructure.DecodeHookFunc {
 	}
 }
 
-// renamedKeys turns "field was renamed" into an actionable message instead of a
+// keyHints turns a known-removed key into an actionable message instead of a
 // bare unknown-key error. There is no compatibility layer: old names are gone.
-var renamedKeys = map[string]string{
-	"project.dev.script":           "project.dev.run",
-	"project.check.steps":          "project.check.run",
-	"deploy.build_script":          "deploy.run",
-	"deploy.remote.build_script":   "deploy.remote.run",
-	"deploy.remote.migrate_script": "deploy.remote.migrate",
+var keyHints = map[string]string{
+	"project.dev.script":           "renamed to project.dev.run",
+	"project.check.steps":          "renamed to project.check.run",
+	"deploy.build_script":          "renamed to deploy.run",
+	"deploy.remote.build_script":   "renamed to deploy.remote.run",
+	"deploy.remote.migrate_script": "removed, write it as a deploy.remote.run command",
+	"deploy.remote.migrate":        "removed, write it as a deploy.remote.run command",
+	"deploy.remote.db_file":        "removed, deploy does not manage databases (write it as a deploy.remote.run command)",
+	"deploy.remote.backup_dir":     "removed, deploy does not manage databases (write it as a deploy.remote.run command)",
+	"deploy.remote.branch":         "removed, deploy follows the checked-out branch",
+	"deploy.remote.public_url":     "removed, deploy only probes the service health path",
+	"deploy.remote.api_port":       "removed, taken from project.start.port",
+	"deploy.remote.health_path":    "removed, taken from project.start.health_path",
+	"deploy.remote.health_timeout": "removed, fixed at 30s",
+	"deploy.remote.install_args":   "removed, always bun install --frozen-lockfile",
+	"deploy.remote.bun_registry":   "removed, bun install uses the server default registry",
+	"deploy.local":                 "removed, taken from project.start",
 }
 
 // ProjectConfig mirrors the top-level sections of runbook.yml.
@@ -173,44 +184,25 @@ func (c ProjectConfig) ValidateCheck() (CheckConfig, error) {
 
 // DeployConfig mirrors the deploy section. Local restarts the service on this
 // machine; remote updates an existing git clone on the server with a pull.
+// Port, health path, branch and the install command are derived from
+// project.start / git, so they are not configurable here.
 type DeployConfig struct {
 	Mode        string       `mapstructure:"mode"`
 	Level       string       `mapstructure:"level"`
 	Bump        *bool        `mapstructure:"bump"`
 	VersionFile string       `mapstructure:"version_file"`
 	Run         Commands     `mapstructure:"run"`
-	Local       LocalConfig  `mapstructure:"local"`
 	Remote      RemoteConfig `mapstructure:"remote"`
-}
-
-type LocalConfig struct {
-	APIPort       int           `mapstructure:"api_port"`
-	HealthPath    string        `mapstructure:"health_path"`
-	HealthTimeout time.Duration `mapstructure:"health_timeout"`
-	EnvFile       string        `mapstructure:"env_file"`
 }
 
 // RemoteConfig describes the server-side git clone that deploy updates. No
 // files are uploaded: app_dir is expected to already be a clone of this repo.
+// Backups, migrations and any other app-level step are plain run commands.
 type RemoteConfig struct {
-	Host          string        `mapstructure:"host"`
-	AppDir        string        `mapstructure:"app_dir"`
-	Branch        string        `mapstructure:"branch"` // empty = local current branch
-	Service       string        `mapstructure:"service"`
-	PublicURL     string        `mapstructure:"public_url"`
-	APIPort       int           `mapstructure:"api_port"`
-	HealthPath    string        `mapstructure:"health_path"`
-	HealthTimeout time.Duration `mapstructure:"health_timeout"`
-	BunRegistry   string        `mapstructure:"bun_registry"`
-	// InstallArgs are appended to `bun install`; empty skips the install step.
-	InstallArgs string `mapstructure:"install_args"`
-	// Run runs inside app_dir after the pull, before the restart.
-	Run Commands `mapstructure:"run"`
-	// Migrate runs inside app_dir before the restart, with DATABASE_FILE set
-	// when db_file is configured.
-	Migrate   Commands `mapstructure:"migrate"`
-	DBFile    string   `mapstructure:"db_file"`
-	BackupDir string   `mapstructure:"backup_dir"`
+	Host    string   `mapstructure:"host"`
+	AppDir  string   `mapstructure:"app_dir"`
+	Service string   `mapstructure:"service"`
+	Run     Commands `mapstructure:"run"`
 }
 
 // Layout resolves the project layout with defaults applied.
@@ -315,8 +307,8 @@ func describeUnknownKeys(keys []string) string {
 	sort.Strings(sorted)
 	out := make([]string, 0, len(sorted))
 	for _, key := range sorted {
-		if to, ok := renamedKeys[key]; ok {
-			out = append(out, fmt.Sprintf("%s (renamed to %s)", key, to))
+		if hint, ok := keyHints[key]; ok {
+			out = append(out, fmt.Sprintf("%s (%s)", key, hint))
 			continue
 		}
 		out = append(out, key)
@@ -324,9 +316,9 @@ func describeUnknownKeys(keys []string) string {
 	return strings.Join(out, ", ")
 }
 
-// ValidateDeploy applies defaults (guided by the project layout) and checks the
-// deploy section against the mode matrix. The returned DeployConfig is
-// safe to execute.
+// ValidateDeploy applies defaults and checks the deploy section. Everything the
+// process can derive (branch, port, health path, install command, restart) is
+// derived; only what deploy cannot know is asked for.
 func (c ProjectConfig) ValidateDeploy(root string, layout project.Layout) (DeployConfig, error) {
 	cfg := c.Deploy
 	if cfg.Level == "" {
@@ -359,70 +351,25 @@ func (c ProjectConfig) ValidateDeploy(root string, layout project.Layout) (Deplo
 	if err := validateSafe("deploy.version_file", filepath.ToSlash(cfg.VersionFile)); err != nil {
 		return cfg, err
 	}
+	if err := validateServiceEndpoint(layout); err != nil {
+		return cfg, err
+	}
 
 	if cfg.Mode == "local" {
-		l := cfg.Local
-		if l.APIPort == 0 {
-			l.APIPort = layout.Port
-		}
-		if l.HealthPath == "" {
-			l.HealthPath = layout.HealthPath
-		}
-		if l.HealthTimeout == 0 {
-			l.HealthTimeout = 10 * time.Second
-		}
-		if l.APIPort <= 0 || l.APIPort > 65535 {
-			return cfg, fmt.Errorf("deploy.local.api_port must be between 1 and 65535")
-		}
-		if l.HealthTimeout < 0 {
-			return cfg, fmt.Errorf("deploy.local.health_timeout must be positive")
-		}
-		if !strings.HasPrefix(l.HealthPath, "/") {
-			return cfg, fmt.Errorf("deploy.local.health_path must start with '/'")
-		}
-		if err := validateSafe("deploy.local.health_path", l.HealthPath); err != nil {
-			return cfg, err
-		}
-		envFile := l.EnvFile
-		if envFile == "" {
-			envFile = layout.EnvFile
-		}
-		if envFile != "" {
-			if !filepath.IsAbs(envFile) {
-				envFile = filepath.Join(root, envFile)
-			}
+		// A production restart needs the env file when the layout declares one.
+		if layout.EnvFile != "" {
+			envFile := layout.EnvAbs(root)
 			if _, err := os.Stat(envFile); err != nil {
-				return cfg, fmt.Errorf("deploy.local.env_file %q: %w", envFile, err)
+				return cfg, fmt.Errorf("restarting in production needs %s: %w", layout.EnvFile, err)
 			}
 		}
-		l.EnvFile = envFile
-		cfg.Local = l
 		return cfg, nil
 	}
 
 	r := cfg.Remote
-	if r.APIPort == 0 {
-		r.APIPort = layout.Port
-	}
-	if r.HealthPath == "" {
-		r.HealthPath = layout.HealthPath
-	}
-	if r.HealthTimeout == 0 {
-		r.HealthTimeout = 30 * time.Second
-	}
-	if r.BunRegistry == "" {
-		r.BunRegistry = "https://registry.npmmirror.com"
-	}
-	if r.InstallArgs == "" {
-		r.InstallArgs = "--frozen-lockfile"
-	}
 	if r.Run, err = normalizeCommands("deploy.remote.run", r.Run); err != nil {
 		return cfg, err
 	}
-	if r.Migrate, err = normalizeCommands("deploy.remote.migrate", r.Migrate); err != nil {
-		return cfg, err
-	}
-
 	required := []struct{ name, value string }{
 		{"deploy.remote.host", r.Host},
 		{"deploy.remote.app_dir", r.AppDir},
@@ -436,40 +383,23 @@ func (c ProjectConfig) ValidateDeploy(root string, layout project.Layout) (Deplo
 			return cfg, err
 		}
 	}
-	for name, val := range map[string]string{
-		"deploy.remote.public_url":   r.PublicURL,
-		"deploy.remote.health_path":  r.HealthPath,
-		"deploy.remote.bun_registry": r.BunRegistry,
-		"deploy.remote.branch":       r.Branch,
-	} {
-		if val == "" {
-			continue
-		}
-		if err := validateSafe(name, val); err != nil {
-			return cfg, err
-		}
-	}
-	if r.DBFile != "" {
-		if err := validateSafe("deploy.remote.db_file", r.DBFile); err != nil {
-			return cfg, err
-		}
-	}
-	if r.BackupDir != "" {
-		if err := validateSafe("deploy.remote.backup_dir", filepath.ToSlash(r.BackupDir)); err != nil {
-			return cfg, err
-		}
-	}
-	if !strings.HasPrefix(r.HealthPath, "/") {
-		return cfg, fmt.Errorf("deploy.remote.health_path must start with '/'")
-	}
-	if r.APIPort <= 0 || r.APIPort > 65535 {
-		return cfg, fmt.Errorf("deploy.remote.api_port must be between 1 and 65535")
-	}
-	if r.HealthTimeout < 0 {
-		return cfg, fmt.Errorf("deploy.remote.health_timeout must be positive")
-	}
 	cfg.Remote = r
 	return cfg, nil
+}
+
+// validateServiceEndpoint rejects a layout whose port or health path cannot be
+// used to probe the service; deploy uses them verbatim on both modes.
+func validateServiceEndpoint(layout project.Layout) error {
+	if layout.Port <= 0 || layout.Port > 65535 {
+		return fmt.Errorf("project.start.port must be between 1 and 65535 (got %d)", layout.Port)
+	}
+	if !strings.HasPrefix(layout.HealthPath, "/") {
+		return fmt.Errorf("project.start.health_path must start with '/'")
+	}
+	if err := validateSafe("project.start.health_path", layout.HealthPath); err != nil {
+		return err
+	}
+	return nil
 }
 
 // normalizeCommands trims entries and rejects empty ones: an empty command is a

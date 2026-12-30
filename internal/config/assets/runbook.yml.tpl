@@ -37,27 +37,16 @@ deploy:
   run: []                              # 本地预检命令，如 [bunx tsc --noEmit]；产物不上传
   version_file: apps/web/package.json  # 递增版本号的文件，single 布局填 package.json
 
-  local:
-    api_port: 3300
-    health_path: /health
-    health_timeout: 10s
-    env_file: apps/server/.env.production
-
-  # remote 模型：服务器上放一份整仓 git 克隆，deploy 只做 pull + 装依赖 + 迁移 + 重启，
-  # 不上传任何文件。运行期数据（库、上传、.env.production）由项目 .gitignore 保证。
-  # 切换到 mode: remote 时取消注释并按需填写：
+  # deploy 只做这五步：pull → bun install --frozen-lockfile → run → systemctl restart → 健康检查。
+  # 端口 / 健康路径 / 分支都从 project.start 与 git 取，不在这里重复配置；
+  # 备份、迁移这类应用级动作写进 remote.run，deploy 不关心数据库。
+  # remote 模型：服务器上放一份整仓 git 克隆，deploy 只更新它，不上传任何文件；
+  # 运行期数据（库、上传、.env.production）由项目 .gitignore 保证。
+  # 切换到 mode: remote 时取消注释并填写：
   # remote:
-  #   host: prod                       # ssh 别名
-  #   app_dir: /srv/konstaui-bun-starter   # 服务器上已有的克隆（绝对路径）
-  #   branch: ""                       # 留空＝本地当前分支；显式写死更稳
-  #   service: konstaui-bun-starter-api    # systemd unit
-  #   public_url: https://example.com  # 可选，公网验收
-  #   api_port: 3300
-  #   health_path: /health
-  #   health_timeout: 30s
-  #   bun_registry: https://registry.npmmirror.com
-  #   install_args: --frozen-lockfile  # 追加到 bun install；留空跳过安装
-  #   run: []                          # pull 之后、重启之前，例如 [bun run build]
-  #   db_file: ""                      # 例如 /var/lib/app/app.sqlite3，部署前用 sqlite3 .backup 备份
-  #   backup_dir: backups              # 备份目录：相对路径挂 app_dir 下，绝对路径原样使用
-  #   migrate: []                      # 例如 [bun db/migrate.ts]，重启前在远端执行（带 DATABASE_FILE=）
+  #   host: prod                          # ssh 别名
+  #   app_dir: /srv/konstaui-bun-starter  # 服务器上已有的克隆（绝对路径）
+  #   service: konstaui-bun-starter-api   # systemd unit
+  #   run:                                # pull 之后、重启之前，逐条执行；空列表跳过
+  #     - bun run build
+  #     - bun db/migrate.ts
