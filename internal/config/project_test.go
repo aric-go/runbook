@@ -353,24 +353,55 @@ deploy:
 	}
 }
 
-func TestValidateDeployCopyStaysInsideRoot(t *testing.T) {
+func TestValidateDeployExcludeStaysInsideRoot(t *testing.T) {
 	for _, bad := range []string{"/etc/passwd", "../outside", "app/../../x"} {
 		c := ProjectConfig{Deploy: DeployConfig{Bump: "patch", Remote: &RemoteConfig{
-			Host: "prod", AppDir: "/srv/app", Service: "svc", Copy: Commands{bad},
+			Host: "prod", AppDir: "/srv/app", Service: "svc", Exclude: Commands{bad},
 		}}}
-		if _, err := c.ValidateDeploy(project.DefaultLayout()); err == nil || !strings.Contains(err.Error(), "deploy.remote.copy[1]") {
+		if _, err := c.ValidateDeploy(project.DefaultLayout()); err == nil || !strings.Contains(err.Error(), "deploy.remote.exclude[1]") {
 			t.Fatalf("%q must be rejected, got %v", bad, err)
 		}
 	}
+	unsafe := ProjectConfig{Deploy: DeployConfig{Bump: "patch", Remote: &RemoteConfig{
+		Host: "prod", AppDir: "/srv/app", Service: "svc", Exclude: Commands{"docs $(rm -rf /)"},
+	}}}
+	if _, err := unsafe.ValidateDeploy(project.DefaultLayout()); err == nil || !strings.Contains(err.Error(), "unsupported characters") {
+		t.Fatalf("shell metacharacters must be rejected, got %v", err)
+	}
 	c := ProjectConfig{Deploy: DeployConfig{Bump: "patch", Remote: &RemoteConfig{
-		Host: "prod", AppDir: "/srv/app", Service: "svc", Copy: Commands{"app/assets/builds"},
+		Host: "prod", AppDir: "/srv/app", Service: "svc", Exclude: Commands{"docs/", "*.log"},
 	}}}
 	got, err := c.ValidateDeploy(project.DefaultLayout())
 	if err != nil {
 		t.Fatalf("ValidateDeploy: %v", err)
 	}
-	if len(got.Remote.Copy) != 1 || got.Remote.Copy[0] != "app/assets/builds" {
-		t.Fatalf("copy lost: %+v", got.Remote)
+	if len(got.Remote.Exclude) != 2 || got.Remote.Exclude[1] != "*.log" {
+		t.Fatalf("exclude lost: %+v", got.Remote)
+	}
+}
+
+// deploy.remote.copy is gone: the whole tree is rsynced.
+func TestValidateDeployRejectsCopyKey(t *testing.T) {
+	root := t.TempDir()
+	yml := `project:
+  layout: single
+  start:
+    port: 3210
+    health_path: /api/health
+deploy:
+  bump: patch
+  remote:
+    host: aly1
+    app_dir: /srv/app
+    service: app
+    copy: [app/assets/builds]
+`
+	if err := os.WriteFile(filepath.Join(root, ProjectFileName), []byte(yml), 0644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := LoadProject(root)
+	if err == nil || !strings.Contains(err.Error(), "deploy.remote.copy") {
+		t.Fatalf("copy must be rejected, got %v", err)
 	}
 }
 

@@ -1,152 +1,139 @@
 package cmd
 
 import (
+	"bytes"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"runbook/internal/config"
 )
 
-// gitRepo creates a bare origin plus a clone with one pushed commit and returns
-// the clone directory. Tests that exercise checkPushed need a real upstream.
+// gitRepo creates a repository with one commit, for the tree-state checks.
 func gitRepo(t *testing.T) string {
 	t.Helper()
 	git, err := exec.LookPath("git")
 	if err != nil {
 		t.Skip("git not available")
 	}
-	base := t.TempDir()
-	origin := filepath.Join(base, "origin.git")
-	work := filepath.Join(base, "work")
-	run := func(dir string, args ...string) string {
+	work := t.TempDir()
+	run := func(args ...string) string {
 		c := exec.Command(git, args...)
-		c.Dir = dir
+		c.Dir = work
 		out, err := c.CombinedOutput()
 		if err != nil {
-			t.Fatalf("git %s in %s: %v\n%s", strings.Join(args, " "), dir, err, out)
+			t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
 		}
 		return string(out)
 	}
-	run(base, "init", "--bare", "-q", origin)
-	run(base, "clone", "-q", origin, work)
-	run(work, "config", "user.email", "test@example.com")
-	run(work, "config", "user.name", "test")
+	run("init", "-q")
+	run("config", "user.email", "test@example.com")
+	run("config", "user.name", "test")
 	if err := os.WriteFile(filepath.Join(work, "README.md"), []byte("v1\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	run(work, "add", "README.md")
-	run(work, "commit", "-q", "-m", "init")
-	branch := strings.TrimSpace(run(work, "rev-parse", "--abbrev-ref", "HEAD"))
-	run(work, "push", "-q", "-u", "origin", branch)
+	run("add", "README.md")
+	run("commit", "-q", "-m", "init")
 	return work
 }
 
-func newTestRunner(t *testing.T, root string, push bool) *deployRunner {
+func newTestRunner(t *testing.T, root string, allowDirty bool) *deployRunner {
 	t.Helper()
 	git, err := exec.LookPath("git")
 	if err != nil {
 		t.Skip("git not available")
 	}
 	return &deployRunner{
-		root:     root,
-		push:     push,
-		out:      io.Discard,
-		errOut:   io.Discard,
-		programs: map[string]string{"git": git},
+		root:       root,
+		allowDirty: allowDirty,
+		out:        io.Discard,
+		errOut:     io.Discard,
+		programs:   map[string]string{"git": git},
 	}
 }
 
-func TestCheckPushedInSync(t *testing.T) {
+func TestCheckCleanTreeAcceptsCommittedWork(t *testing.T) {
 	root := gitRepo(t)
-	r := newTestRunner(t, root, false)
-	branch, err := r.localBranch()
-	if err != nil {
-		t.Fatalf("localBranch: %v", err)
-	}
-	if err := r.checkPushed(branch); err != nil {
-		t.Fatalf("checkPushed on a synced branch: %v", err)
-	}
-}
-
-func TestCheckPushedAheadWithoutPush(t *testing.T) {
-	root := gitRepo(t)
-	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("v2\n"), 0644); err != nil {
+	// Build output is ignored by git and must never block a deploy.
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("builds/\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"add", "README.md"}, {"commit", "-q", "-m", "second"}} {
+	gitRun := func(args ...string) {
 		c := exec.Command("git", args...)
 		c.Dir = root
 		if out, err := c.CombinedOutput(); err != nil {
 			t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
 		}
 	}
-	r := newTestRunner(t, root, false)
-	branch, err := r.localBranch()
-	if err != nil {
-		t.Fatalf("localBranch: %v", err)
-	}
-	err = r.checkPushed(branch)
-	if err == nil || !strings.Contains(err.Error(), "ahead") {
-		t.Fatalf("want ahead error, got %v", err)
-	}
-
-	withPush := newTestRunner(t, root, true)
-	if err := withPush.checkPushed(branch); err != nil {
-		t.Fatalf("checkPushed with --push: %v", err)
-	}
-}
-
-func TestCheckPushedBehind(t *testing.T) {
-	root := gitRepo(t)
-	other := filepath.Join(filepath.Dir(root), "other")
-	c := exec.Command("git", "clone", "-q", filepath.Join(filepath.Dir(root), "origin.git"), other)
-	if out, err := c.CombinedOutput(); err != nil {
-		t.Fatalf("clone: %v\n%s", err, out)
-	}
-	for _, args := range [][]string{
-		{"config", "user.email", "test@example.com"},
-		{"config", "user.name", "test"},
-	} {
-		c := exec.Command("git", args...)
-		c.Dir = other
-		if out, err := c.CombinedOutput(); err != nil {
-			t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(other, "README.md"), []byte("remote\n"), 0644); err != nil {
+	gitRun("add", ".gitignore")
+	gitRun("commit", "-q", "-m", "ignore")
+	if err := os.MkdirAll(filepath.Join(root, "builds"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"add", "README.md"}, {"commit", "-q", "-m", "remote"}, {"push", "-q", "origin", "HEAD"}} {
-		c := exec.Command("git", args...)
-		c.Dir = other
-		if out, err := c.CombinedOutput(); err != nil {
-			t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
-		}
+	if err := os.WriteFile(filepath.Join(root, "builds", "app.css"), []byte("x\n"), 0644); err != nil {
+		t.Fatal(err)
 	}
-	c = exec.Command("git", "fetch", "-q", "origin")
-	c.Dir = root
-	if out, err := c.CombinedOutput(); err != nil {
-		t.Fatalf("fetch: %v\n%s", err, out)
-	}
-
-	r := newTestRunner(t, root, true)
-	branch, err := r.localBranch()
-	if err != nil {
-		t.Fatalf("localBranch: %v", err)
-	}
-	err = r.checkPushed(branch)
-	if err == nil || !strings.Contains(err.Error(), "behind") {
-		t.Fatalf("want behind error, got %v", err)
+	if err := newTestRunner(t, root, false).checkCleanTree(); err != nil {
+		t.Fatalf("ignored build output must not block deploy: %v", err)
 	}
 }
 
-func TestShortSHA(t *testing.T) {
-	if got := shortSHA("0123456789abcdef"); got != "0123456" {
-		t.Fatalf("shortSHA = %q", got)
+func TestCheckCleanTreeRejectsUncommittedChanges(t *testing.T) {
+	root := gitRepo(t)
+	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("v2\n"), 0644); err != nil {
+		t.Fatal(err)
 	}
-	if got := shortSHA("abc"); got != "abc" {
-		t.Fatalf("shortSHA short input = %q", got)
+	err := newTestRunner(t, root, false).checkCleanTree()
+	if err == nil || !strings.Contains(err.Error(), "uncommitted changes") {
+		t.Fatalf("want uncommitted-changes error, got %v", err)
+	}
+	if err := newTestRunner(t, root, true).checkCleanTree(); err != nil {
+		t.Fatalf("--allow-dirty must pass: %v", err)
+	}
+}
+
+func TestRevisionReportsDirty(t *testing.T) {
+	root := gitRepo(t)
+	rev, dirty := newTestRunner(t, root, false).revision()
+	if len(rev) < 7 || dirty {
+		t.Fatalf("unexpected revision %q dirty=%v", rev, dirty)
+	}
+	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("v2\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, dirty := newTestRunner(t, root, false).revision(); !dirty {
+		t.Fatal("dirty tree must be reported")
+	}
+}
+
+// The sync is one rsync of the whole tree: runtime data is excluded by fixed
+// rules, project excludes are appended, and nothing is pulled from git.
+func TestSyncTreeCommand(t *testing.T) {
+	var out bytes.Buffer
+	r := &deployRunner{
+		root:     "/tmp/proj",
+		dryRun:   true,
+		out:      &out,
+		errOut:   &out,
+		programs: map[string]string{"rsync": "rsync"},
+	}
+	rm := config.RemoteConfig{Host: "aly1", AppDir: "/srv/app", Exclude: config.Commands{"docs/", "*.log"}}
+	if err := r.syncTree(rm); err != nil {
+		t.Fatalf("syncTree: %v", err)
+	}
+	got := out.String()
+	for _, want := range []string{
+		"rsync", "-az", "--delete", "--itemize-changes",
+		"--exclude=.git/", "--exclude=node_modules/", "--exclude=storage/",
+		"--exclude=.run/", "--exclude=tmp/", "--exclude=.env*",
+		"--exclude=docs/", "--exclude=*.log",
+		"/tmp/proj/", "aly1:/srv/app/",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("sync command misses %q:\n%s", want, got)
+		}
 	}
 }

@@ -80,7 +80,8 @@ var keyHints = map[string]string{
 	"deploy.remote.migrate":        "removed, deploy does not run migrations",
 	"deploy.remote.db_file":        "removed, deploy does not manage databases",
 	"deploy.remote.backup_dir":     "removed, deploy does not manage databases",
-	"deploy.remote.branch":         "removed, deploy follows the checked-out branch",
+	"deploy.remote.branch":         "removed, the whole tree is rsynced",
+	"deploy.remote.copy":           "removed, the whole tree is rsynced",
 	"deploy.remote.public_url":     "removed, deploy only probes the service health path",
 	"deploy.remote.api_port":       "removed, taken from project.start.port",
 	"deploy.remote.health_path":    "removed, taken from project.start.health_path",
@@ -212,14 +213,14 @@ type DeployConfig struct {
 // project.start describes, so declaring the section is the whole input.
 type LocalConfig struct{}
 
-// RemoteConfig describes the server-side git clone that deploy updates. No
-// files are uploaded: app_dir is expected to already be a clone of this repo.
-// Backups, migrations and any other app-level step are plain run commands.
+// RemoteConfig describes the server directory that deploy overwrites. The server
+// keeps no git clone: the whole working tree is rsynced, runtime data is excluded,
+// and only what the service needs to run is left to commands.
 type RemoteConfig struct {
 	Host    string   `mapstructure:"host"`
-	AppDir  string   `mapstructure:"app_dir"`
-	Service string   `mapstructure:"service"`
-	Copy    Commands `mapstructure:"copy"` // local paths copied to app_dir after the pull
+	AppDir  string   `mapstructure:"app_dir"`  // absolute path on the server
+	Service string   `mapstructure:"service"`  // systemd unit
+	Exclude Commands `mapstructure:"exclude"`  // extra rsync excludes, on top of the fixed ones
 	Run     Commands `mapstructure:"run"`
 }
 
@@ -257,6 +258,9 @@ func ResolveLayout(root string) (project.Layout, bool, error) {
 // safeValueRe rejects whitespace, quotes, shell metacharacters and control
 // characters from values interpolated into remote ssh commands.
 var safeValueRe = regexp.MustCompile(`^[A-Za-z0-9_@:/.+-]+$`)
+
+// excludeRe allows rsync glob characters on top of safeValueRe.
+var excludeRe = regexp.MustCompile(`^[A-Za-z0-9_@:/.+*?\[\]-]+$`)
 
 // LoadProject reads <root>/runbook.yml; a missing file is an error.
 func LoadProject(root string) (ProjectConfig, error) {
@@ -394,11 +398,11 @@ func (c ProjectConfig) ValidateDeploy(layout project.Layout) (DeployConfig, erro
 	if r.Run, err = normalizeCommands("deploy.remote.run", r.Run); err != nil {
 		return cfg, err
 	}
-	if r.Copy, err = normalizeCommands("deploy.remote.copy", r.Copy); err != nil {
+	if r.Exclude, err = normalizeCommands("deploy.remote.exclude", r.Exclude); err != nil {
 		return cfg, err
 	}
-	for i, rel := range r.Copy {
-		if err := validateRelativePath(fmt.Sprintf("deploy.remote.copy[%d]", i+1), rel); err != nil {
+	for i, pattern := range r.Exclude {
+		if err := validateExclude(fmt.Sprintf("deploy.remote.exclude[%d]", i+1), pattern); err != nil {
 			return cfg, err
 		}
 	}
@@ -448,9 +452,9 @@ func normalizeCommands(name string, commands Commands) (Commands, error) {
 	return out, nil
 }
 
-// validateRelativePath keeps copied build output inside the project root: a
-// build artifact is a path under the repo, never absolute and never a way out.
-func validateRelativePath(name, value string) error {
+// validateExclude keeps an rsync exclude where it belongs: a relative pattern
+// inside the project, never an absolute path and never a way out of the tree.
+func validateExclude(name, value string) error {
 	if filepath.IsAbs(value) {
 		return fmt.Errorf("%s must be relative to the project root (got %q)", name, value)
 	}
@@ -458,8 +462,8 @@ func validateRelativePath(name, value string) error {
 	if clean == ".." || strings.HasPrefix(clean, "../") {
 		return fmt.Errorf("%s must stay inside the project root (got %q)", name, value)
 	}
-	if err := validateSafe(name, value); err != nil {
-		return err
+	if !excludeRe.MatchString(value) {
+		return fmt.Errorf("%s contains unsupported characters: %q", name, value)
 	}
 	return nil
 }

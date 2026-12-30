@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -24,7 +23,7 @@ import (
 )
 
 func newDeployCmd() *cobra.Command {
-	var dryRun, push, hard bool
+	var dryRun, allowDirty bool
 	c := &cobra.Command{
 		Use:     "deploy [bump]",
 		Aliases: []string{"dp"},
@@ -57,10 +56,7 @@ func newDeployCmd() *cobra.Command {
 			case "local":
 				deps = append(deps, "bun")
 			case "remote":
-				deps = append(deps, "ssh", "curl")
-				if len(cfg.Remote.Copy) > 0 {
-					deps = append(deps, "rsync")
-				}
+				deps = append(deps, "ssh", "rsync")
 			}
 			programs, err := lookPathAll(deps)
 			if err != nil {
@@ -68,39 +64,36 @@ func newDeployCmd() *cobra.Command {
 			}
 			verbose, _ := cmd.Flags().GetBool("verbose")
 			r := &deployRunner{
-				cmd:      cmd,
-				cfg:      cfg,
-				layout:   layout,
-				root:     root,
-				dryRun:   dryRun,
-				push:     push,
-				hard:     hard,
-				verbose:  verbose,
-				out:      cmd.OutOrStdout(),
-				errOut:   cmd.ErrOrStderr(),
-				programs: programs,
+				cmd:        cmd,
+				cfg:        cfg,
+				layout:     layout,
+				root:       root,
+				dryRun:     dryRun,
+				allowDirty: allowDirty,
+				verbose:    verbose,
+				out:        cmd.OutOrStdout(),
+				errOut:     cmd.ErrOrStderr(),
+				programs:   programs,
 			}
 			return r.execute()
 		},
 	}
 	c.Flags().BoolVarP(&dryRun, "dry-run", "n", false, viper.GetString("commands.deploy.dry_run"))
-	c.Flags().BoolVar(&push, "push", false, viper.GetString("commands.deploy.push"))
-	c.Flags().BoolVar(&hard, "hard", false, viper.GetString("commands.deploy.hard"))
+	c.Flags().BoolVar(&allowDirty, "allow-dirty", false, viper.GetString("commands.deploy.allow_dirty"))
 	return c
 }
 
 type deployRunner struct {
-	cmd      *cobra.Command
-	cfg      config.DeployConfig
-	layout   project.Layout
-	root     string
-	dryRun   bool
-	push     bool
-	hard     bool
-	verbose  bool
-	out      io.Writer
-	errOut   io.Writer
-	programs map[string]string
+	cmd        *cobra.Command
+	cfg        config.DeployConfig
+	layout     project.Layout
+	root       string
+	dryRun     bool
+	allowDirty bool
+	verbose    bool
+	out        io.Writer
+	errOut     io.Writer
+	programs   map[string]string
 }
 
 func (r *deployRunner) step(format string, args ...any) {
@@ -258,14 +251,17 @@ func (r *deployRunner) execute() error {
 	if r.dryRun {
 		fmt.Fprintln(r.out, viper.GetString("commands.deploy.dry_run_notice"))
 	}
-	if r.cfg.Bump != "none" {
-		if err := r.bumpVersion(); err != nil {
+	if err := r.checkCleanTree(); err != nil {
+		return err
+	}
+	if len(r.cfg.Run) > 0 {
+		r.step("build on this machine (deploy.run)")
+		if err := r.runCommands(r.cfg.Run); err != nil {
 			return err
 		}
 	}
-	if len(r.cfg.Run) > 0 {
-		r.step("run local preflight commands")
-		if err := r.runCommands(r.cfg.Run); err != nil {
+	if r.cfg.Bump != "none" {
+		if err := r.bumpVersion(); err != nil {
 			return err
 		}
 	}
@@ -398,73 +394,36 @@ func (r *deployRunner) deployLocal() error {
 	return nil
 }
 
-// deployRemote updates the existing git clone in deploy.remote.app_dir and
-// restarts the service. Nothing is uploaded: the server pulls commits this
-// machine has already published.
+// deployRemote overwrites the directory on the server with this working tree.
+// The server keeps no git clone: nothing is pulled, the tree is rsynced, runtime
+// data (storage/, .env*, .run/) is excluded, and the service is restarted.
 func (r *deployRunner) deployRemote() error {
 	rm := *r.cfg.Remote
-	branch, err := r.localBranch()
-	if err != nil {
-		return err
-	}
-	r.step("deploy %s -> %s:%s", branch, rm.Host, rm.AppDir)
-
-	r.step("check local %s is pushed", branch)
-	if err := r.checkPushed(branch); err != nil {
-		if !r.dryRun {
-			return err
-		}
-		r.warn("would stop here: %v", err)
-	}
-
-	if r.push {
-		r.step("push %s to origin", branch)
-		if err := r.run("git", "push", "origin", "HEAD:"+branch); err != nil {
-			return err
-		}
-	}
+	rev, dirty := r.revision()
+	r.step("deploy %s%s -> %s:%s", rev, dirtyLabel(dirty), rm.Host, rm.AppDir)
 
 	if err := r.preflightRemote(rm); err != nil {
 		return err
 	}
 
-	r.step("pull on %s:%s", rm.Host, rm.AppDir)
-	oldHead, err := r.remoteHead(rm)
-	if err != nil {
-		return err
-	}
-	if oldHead != "" {
-		fmt.Fprintf(r.out, "  old %s\n", shortSHA(oldHead))
-	}
-	sync := "git merge --ff-only origin/" + branch
-	if r.hard {
-		sync = "git reset --hard origin/" + branch
-	}
-	pullScript := "cd " + rm.AppDir + " && git fetch --prune origin && " + sync
-	if err := r.sshRun(rm.Host, pullScript); err != nil {
-		_ = r.sshRun(rm.Host, "cd "+rm.AppDir+" && git status --porcelain")
-		if r.hard {
-			return err
-		}
-		return fmt.Errorf("pull failed on %s: the server clone has local changes or diverged (see git status above); rerun with --hard to reset it to origin/%s", rm.Host, branch)
+	old := r.remoteRevision(rm)
+	if old != "" {
+		fmt.Fprintf(r.out, "  old %s\n", old)
 	}
 
-	newHead, err := r.remoteHead(rm)
-	if err != nil {
+	r.step("sync %s -> %s:%s", r.root, rm.Host, rm.AppDir)
+	if err := r.syncTree(rm); err != nil {
 		return err
 	}
-	if newHead != "" {
-		fmt.Fprintf(r.out, "  new %s\n", shortSHA(newHead))
+	newRev := rev
+	if dirty {
+		newRev += "+dirty"
+	}
+	if err := r.writeRemoteRevision(rm, newRev); err != nil {
+		return err
 	}
 	if !r.dryRun {
-		localHead, err := r.gitOut("rev-parse", "HEAD")
-		if err != nil {
-			return err
-		}
-		if newHead != localHead {
-			return fmt.Errorf("server HEAD %s does not match local HEAD %s; the server did not get what you committed (branch %s?)", shortSHA(newHead), shortSHA(localHead), branch)
-		}
-		r.ok("server checked out %s", shortSHA(newHead))
+		r.ok("tree synced (built on this machine, %s builds nothing)", rm.Host)
 	}
 
 	r.step("install remote dependencies")
@@ -473,18 +432,6 @@ func (r *deployRunner) deployRemote() error {
 	}
 	if !r.dryRun {
 		r.ok("remote dependencies ready")
-	}
-
-	if len(rm.Copy) > 0 {
-		r.step("copy build output to %s:%s", rm.Host, rm.AppDir)
-		for _, rel := range rm.Copy {
-			if err := r.copyToRemote(rm, rel); err != nil {
-				return err
-			}
-		}
-		if !r.dryRun {
-			r.ok("build output copied (nothing was built on %s)", rm.Host)
-		}
 	}
 
 	if len(rm.Run) > 0 {
@@ -509,42 +456,102 @@ func (r *deployRunner) deployRemote() error {
 	}
 	if !r.dryRun {
 		r.ok("remote backend healthy")
-	}
-
-	if !r.dryRun && newHead != "" {
-		r.ok("deployed %s (%s) on %s", shortSHA(newHead), branch, rm.Host)
-		if oldHead != "" && oldHead != newHead {
-			r.ok("rollback: ssh %s 'cd %s && git reset --hard %s && systemctl restart %s'", rm.Host, rm.AppDir, shortSHA(oldHead), rm.Service)
+		r.ok("deployed %s on %s", newRev, rm.Host)
+		if old != "" && old != newRev {
+			r.ok("rollback: git checkout the old commit locally and run deploy again (server keeps no git; was %s)", old)
 		}
 	}
 	return nil
 }
 
-// copyToRemote rsyncs one locally built directory to the server clone. Building
-// happens on this machine (deploy.run); the server only receives the result, so a
-// slow server never has to compile anything.
-func (r *deployRunner) copyToRemote(rm config.RemoteConfig, rel string) error {
-	src := filepath.Join(r.root, rel)
-	if _, err := os.Stat(src); err != nil && !r.dryRun {
-		return fmt.Errorf("deploy.remote.copy %s: %w (does deploy.run build it first?)", rel, err)
+// fixedExcludes are rsync excludes nobody configures: the server's runtime data
+// and this machine's local caches. A synced tree must never touch the database,
+// uploads or the production dotenv, and --delete must never remove them.
+var fixedExcludes = []string{
+	".git/",
+	"node_modules/",
+	"storage/",
+	".run/",
+	"tmp/",
+	".env*",
+	".DS_Store",
+}
+
+// syncTree mirrors the whole working tree onto app_dir. exclude adds project
+// specific patterns on top of fixedExcludes.
+func (r *deployRunner) syncTree(rm config.RemoteConfig) error {
+	args := []string{"-az", "--delete", "--itemize-changes"}
+	for _, pattern := range fixedExcludes {
+		args = append(args, "--exclude="+pattern)
 	}
-	remoteDir := path.Join(rm.AppDir, rel)
-	args := []string{"-az", "--delete", src + "/", rm.Host + ":" + remoteDir + "/"}
+	for _, pattern := range rm.Exclude {
+		args = append(args, "--exclude="+pattern)
+	}
+	args = append(args, r.root+"/", rm.Host+":"+rm.AppDir+"/")
 	return r.run("rsync", args...)
 }
 
-// preflightRemote makes sure app_dir is already a clone and that the tools the
-// pipeline needs are installed. Deployment never bootstraps the server.
+// remoteRevision reads the revision marker written by the previous deploy, so the
+// output can say what the server was running before this one.
+func (r *deployRunner) remoteRevision(rm config.RemoteConfig) string {
+	out, err := r.sshOut(rm.Host, "cat "+rm.AppDir+"/.deploy-revision 2>/dev/null")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
+// writeRemoteRevision records what the server now runs. With no git clone on the
+// server this file is the only answer to "which version is live here?".
+func (r *deployRunner) writeRemoteRevision(rm config.RemoteConfig, rev string) error {
+	line := rev + " " + time.Now().Format(time.RFC3339)
+	script := "cd " + rm.AppDir + " && printf '%s\\n' " + strconv.Quote(line) + " > .deploy-revision"
+	return r.sshRun(rm.Host, script)
+}
+
+// revision returns the local commit and whether tracked files are dirty.
+func (r *deployRunner) revision() (string, bool) {
+	sha := "unknown"
+	if out, err := r.gitOut("rev-parse", "--short", "HEAD"); err == nil {
+		sha = out
+	}
+	out, err := r.gitOut("status", "--porcelain", "--untracked-files=no")
+	return sha, err == nil && strings.TrimSpace(out) != ""
+}
+
+func dirtyLabel(dirty bool) string {
+	if dirty {
+		return " (dirty)"
+	}
+	return ""
+}
+
+// checkCleanTree refuses to ship uncommitted work: the server gets this exact
+// tree, so what runs there must be what a commit says. Build output is ignored by
+// git and therefore never blocks a deploy.
+func (r *deployRunner) checkCleanTree() error {
+	out, err := r.gitOut("status", "--porcelain", "--untracked-files=no")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(out) == "" || r.allowDirty {
+		if r.allowDirty && strings.TrimSpace(out) != "" {
+			r.warn("deploying uncommitted changes (--allow-dirty)")
+		}
+		return nil
+	}
+	return fmt.Errorf("working tree has uncommitted changes:\n%s\ncommit them first (the server runs exactly this tree), or rerun with --allow-dirty", strings.TrimSpace(out))
+}
+
+// preflightRemote makes sure the target directory exists and that the server has
+// the tools the pipeline needs. There is no git on the server: app_dir is just a
+// directory that gets overwritten.
 func (r *deployRunner) preflightRemote(rm config.RemoteConfig) error {
 	r.step("preflight %s:%s", rm.Host, rm.AppDir)
-	if err := r.sshRun(rm.Host, "test -d "+rm.AppDir+"/.git"); err != nil {
-		if r.dryRun {
-			return nil
-		}
-		return fmt.Errorf("deploy.remote.app_dir %s is not a git clone on %s; clone it once, e.g. ssh %s 'git clone <repo-url> %s', then add the gitignored .env.production and the systemd unit %s",
-			rm.AppDir, rm.Host, rm.Host, rm.AppDir, rm.Service)
+	if err := r.sshRun(rm.Host, "mkdir -p "+rm.AppDir); err != nil {
+		return err
 	}
-	bins := []string{"git", "curl", "bun"}
+	bins := []string{"bun", "curl", "rsync"}
 	var script strings.Builder
 	for _, b := range bins {
 		fmt.Fprintf(&script, "command -v %s >/dev/null || { echo 'missing on server: %s' >&2; exit 1; }; ", b, b)
@@ -552,65 +559,8 @@ func (r *deployRunner) preflightRemote(rm config.RemoteConfig) error {
 	if err := r.sshRun(rm.Host, script.String()); err != nil {
 		return err
 	}
-	r.ok("remote clone and tools ready")
+	r.ok("target directory and tools ready")
 	return nil
-}
-
-func (r *deployRunner) remoteHead(rm config.RemoteConfig) (string, error) {
-	script := "cd " + rm.AppDir + " && git rev-parse HEAD"
-	if r.dryRun {
-		r.printSSH(rm.Host, script)
-		return "", nil
-	}
-	return r.sshOut(rm.Host, script)
-}
-
-func (r *deployRunner) localBranch() (string, error) {
-	b, err := r.gitOut("rev-parse", "--abbrev-ref", "HEAD")
-	if err != nil {
-		return "", err
-	}
-	if b == "HEAD" {
-		return "", errors.New("HEAD is detached; check out the branch you want to deploy")
-	}
-	return b, nil
-}
-
-// checkPushed verifies the server will pull exactly what this machine committed:
-// upstream configured, nothing unmerged, and no local-only commits unless --push.
-func (r *deployRunner) checkPushed(branch string) error {
-	upstream, err := r.gitOut("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
-	if err != nil {
-		return fmt.Errorf("branch %s has no upstream; push it once with 'git push -u origin %s'", branch, branch)
-	}
-	ahead, err := r.countCommits(upstream + "..HEAD")
-	if err != nil {
-		return err
-	}
-	behind, err := r.countCommits("HEAD.." + upstream)
-	if err != nil {
-		return err
-	}
-	if behind > 0 {
-		return fmt.Errorf("local %s is %d commits behind %s; pull before deploying", branch, behind, upstream)
-	}
-	if ahead > 0 {
-		if r.push {
-			r.step("local %s is %d commits ahead of %s, --push publishes them", branch, ahead, upstream)
-			return nil
-		}
-		return fmt.Errorf("local %s is %d commits ahead of %s; push them or rerun with --push", branch, ahead, upstream)
-	}
-	r.ok("local %s is in sync with %s", branch, upstream)
-	return nil
-}
-
-func (r *deployRunner) countCommits(revRange string) (int, error) {
-	out, err := r.gitOut("rev-list", "--count", revRange)
-	if err != nil {
-		return 0, err
-	}
-	return strconv.Atoi(out)
 }
 
 func (r *deployRunner) waitRemoteHealth(rm config.RemoteConfig) error {
@@ -656,13 +606,6 @@ func remoteScript(appDir string, commands []string) string {
 		b.WriteString("\n")
 	}
 	return b.String()
-}
-
-func shortSHA(sha string) string {
-	if len(sha) > 7 {
-		return sha[:7]
-	}
-	return sha
 }
 
 func lookPathAll(names []string) (map[string]string, error) {
