@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -57,6 +58,9 @@ func newDeployCmd() *cobra.Command {
 				deps = append(deps, "bun")
 			case "remote":
 				deps = append(deps, "ssh", "curl")
+				if len(cfg.Remote.Copy) > 0 {
+					deps = append(deps, "rsync")
+				}
 			}
 			programs, err := lookPathAll(deps)
 			if err != nil {
@@ -471,6 +475,18 @@ func (r *deployRunner) deployRemote() error {
 		r.ok("remote dependencies ready")
 	}
 
+	if len(rm.Copy) > 0 {
+		r.step("copy build output to %s:%s", rm.Host, rm.AppDir)
+		for _, rel := range rm.Copy {
+			if err := r.copyToRemote(rm, rel); err != nil {
+				return err
+			}
+		}
+		if !r.dryRun {
+			r.ok("build output copied (nothing was built on %s)", rm.Host)
+		}
+	}
+
 	if len(rm.Run) > 0 {
 		r.step("run deploy.remote.run on %s", rm.Host)
 		if err := r.sshRun(rm.Host, remoteScript(rm.AppDir, rm.Run)); err != nil {
@@ -502,6 +518,19 @@ func (r *deployRunner) deployRemote() error {
 		}
 	}
 	return nil
+}
+
+// copyToRemote rsyncs one locally built directory to the server clone. Building
+// happens on this machine (deploy.run); the server only receives the result, so a
+// slow server never has to compile anything.
+func (r *deployRunner) copyToRemote(rm config.RemoteConfig, rel string) error {
+	src := filepath.Join(r.root, rel)
+	if _, err := os.Stat(src); err != nil && !r.dryRun {
+		return fmt.Errorf("deploy.remote.copy %s: %w (does deploy.run build it first?)", rel, err)
+	}
+	remoteDir := path.Join(rm.AppDir, rel)
+	args := []string{"-az", "--delete", src + "/", rm.Host + ":" + remoteDir + "/"}
+	return r.run("rsync", args...)
 }
 
 // preflightRemote makes sure app_dir is already a clone and that the tools the

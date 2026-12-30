@@ -115,7 +115,8 @@ commands:
       never both. deploy.bump is one key: patch, minor, major or none.
       deploy.remote assumes remote.app_dir is an existing git clone on the server and
       only updates it: verify the checked-out branch is pushed, pull (ff-only, or --hard),
-      bun install --frozen-lockfile, run deploy.remote.run, restart systemd, poll the health
+      bun install --frozen-lockfile, rsync deploy.remote.copy (build output made on this machine),
+      run deploy.remote.run, restart systemd, poll the health
       path and check that the server HEAD equals the local HEAD. No files are uploaded and
       deploy knows nothing about databases: backups and migrations are run commands.
       Port and health path come from project.start, the branch from the current checkout.

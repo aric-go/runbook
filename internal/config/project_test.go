@@ -353,6 +353,27 @@ deploy:
 	}
 }
 
+func TestValidateDeployCopyStaysInsideRoot(t *testing.T) {
+	for _, bad := range []string{"/etc/passwd", "../outside", "app/../../x"} {
+		c := ProjectConfig{Deploy: DeployConfig{Bump: "patch", Remote: &RemoteConfig{
+			Host: "prod", AppDir: "/srv/app", Service: "svc", Copy: Commands{bad},
+		}}}
+		if _, err := c.ValidateDeploy(project.DefaultLayout()); err == nil || !strings.Contains(err.Error(), "deploy.remote.copy[1]") {
+			t.Fatalf("%q must be rejected, got %v", bad, err)
+		}
+	}
+	c := ProjectConfig{Deploy: DeployConfig{Bump: "patch", Remote: &RemoteConfig{
+		Host: "prod", AppDir: "/srv/app", Service: "svc", Copy: Commands{"app/assets/builds"},
+	}}}
+	got, err := c.ValidateDeploy(project.DefaultLayout())
+	if err != nil {
+		t.Fatalf("ValidateDeploy: %v", err)
+	}
+	if len(got.Remote.Copy) != 1 || got.Remote.Copy[0] != "app/assets/builds" {
+		t.Fatalf("copy lost: %+v", got.Remote)
+	}
+}
+
 func TestValidateDeployRejectsVersionFile(t *testing.T) {
 	root := t.TempDir()
 	yml := `project:

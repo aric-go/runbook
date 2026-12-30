@@ -87,8 +87,8 @@
 | `project.check.steps: [...]` | `project.check.run: [...]` | 0..n 条，空列表跳过 |
 | `project.check.smoke: true` | `project.check.smoke: { enabled: true, ... }` | `smoke` 段必须存在 |
 | `project.check.env` / `port` / `timeout` | `project.check.smoke.mode` / `.port` / `.timeout` | 参数，带默认 |
-| `deploy.build_script: "..."` | `deploy.run: [...]` | 本地构建/预检，0..n 条；目标机需要的编译写 `remote.run` |
-| `deploy.remote.build_script` | `deploy.remote.run: [...]` | pull 之后、重启之前 |
+| `deploy.build_script: "..."` | `deploy.run: [...]` | 本地构建/预检，0..n 条；产物用 `remote.copy` 送到服务器 |
+| `deploy.remote.build_script` | `deploy.run: [...]` + `deploy.remote.copy: [...]` | 服务器不编译：本机编、rsync 送 |
 | `deploy.remote.migrate_script: "..."` | `deploy.remote.run: [...]` | 迁移没有特权，就是一条命令（§11 已删除 `remote.migrate`） |
 
 删除且不再提示的字段：`deploy.target`、`deploy.web_dist`、`deploy.remote.src`、`deploy.remote.excludes`、`deploy.remote.rsync_delete`、`deploy.remote.web_dir`（003 已从模型中移除，本次连"友好提示"一起去掉，归入未知键报错）。
@@ -246,7 +246,7 @@ cd <app_dir>
 
 1. `go build ./...`、`go vet ./...`、`go test ./...`、`gofmt -l .` 全部干净；Windows / Linux 交叉编译通过。
 2. 样例工程 `runbook check` 端到端通过，输出 `N commands, smoke ok on :PORT`。
-3. 样例工程 `runbook deploy -n` 打印本地命令与远端 heredoc 脚本，顺序为 pull → install → `remote.run` → restart → 健康检查，没有任何 db/migrate/公网探测步骤。
+3. 样例工程 `runbook deploy -n` 打印本地命令与远端 heredoc 脚本，顺序为 pull → install → `remote.copy` rsync → `remote.run` → restart → 健康检查，没有任何 db/migrate/公网探测步骤。
 4. 样例工程 `runbook dev` 前台起服务，`SIGINT` 后整个进程组退出、端口释放。
 5. 故意写错字段（`project.dev.script`、`run: [a, b]`、缺 `smoke`）都被拒绝并给出可执行的错误信息。
 6. `pnpm docs:build` 通过。

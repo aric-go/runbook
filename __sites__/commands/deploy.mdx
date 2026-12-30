@@ -5,7 +5,7 @@ description: 读取 runbook.yml 完成版本递增、本地预检与本机/远�
 
 # deploy
 
-读取项目根 `runbook.yml` 的 `deploy:` 段（并按 `project.layout` 决定默认值），一次性完成配置与依赖校验，再按目标执行「版本号递增 → `deploy.run` 本地构建/预检 → 本机重启 / 服务器 pull → `remote.run` → 重启」。不读取任何部署环境变量。
+读取项目根 `runbook.yml` 的 `deploy:` 段（并按 `project.layout` 决定默认值），一次性完成配置与依赖校验，再按目标执行「版本号递增 → `deploy.run` 本地构建 → 本机重启 / 服务器 pull → `remote.copy` → `remote.run` → 重启」。不读取任何部署环境变量。
 
 deploy 只管"取代码 → 装依赖 → 跑项目给的命令 → 重启 → 探健康"，**不感知应用层**：不改库、不备份、不迁移、不拼构建参数，这些一律写进 `run`。
 
@@ -34,14 +34,15 @@ runbook dp minor
 ```yaml
 deploy:
   bump: patch                    # patch | minor | major | none，可被位置参数覆盖
-  run: []                        # 本地构建/预检，如 [bun run build]；产物不上传
+  run: []                        # 本地构建，如 [bun run css:build]；打包在这台机器做
   local: {}                      # 声明哪一段就部署到哪：本机部署（没有别的输入）
-  # remote:                      # 声明这一段 = 部署到服务器，四个字段，别的都推导
+  # remote:                      # 声明这一段 = 部署到服务器，别的都推导
     host: prod                   # ssh 别名
     app_dir: /srv/app            # 服务器上已有的整仓克隆
     service: app-api             # systemd unit
-    run:                         # pull 之后、重启之前逐条执行
-      - bun run css:build
+    copy:                        # 本地打包产物 rsync 到 app_dir（服务器不编译）
+      - app/assets/builds
+    run: []                      # pull 与拷贝之后、重启之前逐条执行
 ```
 
 除这几个键外没有别的配置位：目标由声明 `local` 还是 `remote` 决定（同时声明或都不声明都报错），端口与健康路径取 `project.start`，分支跟随当前检出，升版本的文件由 `project.layout` 决定，`bun install --frozen-lockfile` 与 30s 健康预算都是固定行为。
@@ -57,7 +58,7 @@ deploy:
 3. 命令条目不能为空字符串（写成空会报 `deploy.run[n] is empty`）。
 4. `project.start` 的 `port`（1–65535）与 `health_path`（以 `/` 开头且无空白/引号）必须可用，两种模式都读它。
 5. `deploy.local`：按 `-m production` 起进程（`NODE_ENV=production`，Bun 自动加载 `.env.production`，缺文件不报错），端口与健康路径取 `project.start`，健康预算固定 10s。
-6. `deploy.remote`：要求 `remote.host` / `remote.app_dir` / `remote.service`，三个字符串字段禁止空白、引号与 shell 元字符；`remote.run` 可空。
+6. `deploy.remote`：要求 `remote.host` / `remote.app_dir` / `remote.service`，三个字符串字段禁止空白、引号与 shell 元字符；`remote.copy` 里每条必须是项目内相对路径（绝对路径与 `..` 会报错），`remote.copy` 与 `remote.run` 都可空。
 7. 依赖预检：本机 `git`，`local` 额外 `bun`，`remote` 额外 `ssh` 与 `curl`。
 
 ## 执行行为
@@ -65,15 +66,15 @@ deploy:
 | 阶段 | `deploy.local` | `deploy.remote` |
 |------|---------------|----------------|
 | 版本递增 | `deploy.bump` 不是 `none` 时纯 Go 递增布局对应的 `package.json` 并提交 `chore(release): vX.Y.Z` | 同左 |
-| 本地构建/预检 | `deploy.run` 逐条在项目根执行，失败即中止（产物不上传） | 同左 |
-| 发布 | `runbook down` 语义停旧进程 → 以 `NODE_ENV=production`、`PORT=<project.start.port>` 起 `bun <entry>` → 轮询健康检查（10s） | 服务器上整仓克隆的 pull → 装依赖 → `remote.run` → 重启 → 健康检查（30s），**不上传任何文件** |
+| 本地构建 | `deploy.run` 逐条在项目根执行，失败即中止（产物不出现在 git 里） | 同左 |
+| 发布 | `runbook down` 语义停旧进程 → 以 `NODE_ENV=production`、`PORT=<project.start.port>` 起 `bun <entry>` → 轮询健康检查（10s） | 服务器上整仓克隆的 pull → 装依赖 → rsync `remote.copy` → `remote.run` → 重启 → 健康检查（30s），**服务器不做任何编译** |
 
 远端流水线（固定五步，没有可配置分支）：
 
 1. 校验当前检出的分支已 push：无 upstream / 落后上游 / 领先上游（未加 `--push`）都会中止；`--push` 先 `git push origin HEAD:<branch>`。
 2. 预检远端：`app_dir` 必须是已有克隆（不会自动 clone），并检查 `git` / `curl` / `bun` 就位。
 3. `git fetch --prune origin` + `git merge --ff-only origin/<branch>`（`--hard` 改为 `reset --hard`），失败时打印远端 `git status --porcelain`；随后校验远端 `HEAD` 与本地 `HEAD` 一致。
-4. `bun install --frozen-lockfile` → `remote.run` 以多行脚本下发（`set -eu` → 保证 `bun` 可达 → `cd app_dir` → 逐条命令），任一命令失败即中止，不会重启。
+4. `bun install --frozen-lockfile` → `rsync -az --delete <本地路径>/ <host>:<app_dir>/<同路径>/`（`remote.copy` 逐条）→ `remote.run` 以多行脚本下发（`set -eu` → 保证 `bun` 可达 → `cd app_dir` → 逐条命令），任一命令失败即中止，不会重启。
 5. `systemctl restart <service>` → 轮询 `http://localhost:<project.start.port><project.start.health_path>` → 输出 old/new commit 与回滚命令（`git reset --hard <old> && systemctl restart <service>`）。
 
 - 除 `run` 这类随项目进 git 的受信任命令外，其余外部命令均用参数数组执行，不拼接 shell 字符串。
@@ -96,7 +97,7 @@ runbook dp --hard                # 服务器有本地改动时重置到 origin/<
 - `runbook.yml` 纳入 git 但仍只存储非敏感配置；密钥、证书等留在 `.env.production` 等被忽略的文件中。
 - 运行期数据（库、上传目录、`.env.production`）由项目 `.gitignore` 保证不被 git 管，不需要任何排除清单。
 - 远端模式依赖目标主机已装 `bun` / `systemctl`，部署用户具备相应权限；先用 `deploy -n` 核对命令再真实执行。
-- 需要编译样式、迁移、灌种子这类应用级动作时，写进 `remote.run`（命令自带所需环境变量即可）；备份库、清库属于运维动作，不进 `runbook.yml`，用项目自己的 justfile 或一条 `sqlite3 .backup` 手工做。deploy 不做"成功才提交/失败回滚"的额外编排，失败即停，回滚按输出命令手工执行。
+- 服务器上不编译：样式这类产物在本机 `deploy.run` 里编好，用 `remote.copy` 送过去（`--delete` 同步，产物目录不会残留旧文件）。服务器上要跑的其他命令（如迁移）写进 `remote.run`；备份库、清库属于运维动作，不进 `runbook.yml`，用项目自己的 justfile 或一条 `sqlite3 .backup` 手工做。deploy 不做"成功才提交/失败回滚"的额外编排，失败即停，回滚按输出命令手工执行。
 - Windows 上远端模式因缺少 `ssh` 会在依赖预检阶段报错。
 
 ## 相关

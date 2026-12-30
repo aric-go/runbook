@@ -219,6 +219,7 @@ type RemoteConfig struct {
 	Host    string   `mapstructure:"host"`
 	AppDir  string   `mapstructure:"app_dir"`
 	Service string   `mapstructure:"service"`
+	Copy    Commands `mapstructure:"copy"` // local paths copied to app_dir after the pull
 	Run     Commands `mapstructure:"run"`
 }
 
@@ -393,6 +394,14 @@ func (c ProjectConfig) ValidateDeploy(layout project.Layout) (DeployConfig, erro
 	if r.Run, err = normalizeCommands("deploy.remote.run", r.Run); err != nil {
 		return cfg, err
 	}
+	if r.Copy, err = normalizeCommands("deploy.remote.copy", r.Copy); err != nil {
+		return cfg, err
+	}
+	for i, rel := range r.Copy {
+		if err := validateRelativePath(fmt.Sprintf("deploy.remote.copy[%d]", i+1), rel); err != nil {
+			return cfg, err
+		}
+	}
 	required := []struct{ name, value string }{
 		{"deploy.remote.host", r.Host},
 		{"deploy.remote.app_dir", r.AppDir},
@@ -437,6 +446,22 @@ func normalizeCommands(name string, commands Commands) (Commands, error) {
 		out = append(out, command)
 	}
 	return out, nil
+}
+
+// validateRelativePath keeps copied build output inside the project root: a
+// build artifact is a path under the repo, never absolute and never a way out.
+func validateRelativePath(name, value string) error {
+	if filepath.IsAbs(value) {
+		return fmt.Errorf("%s must be relative to the project root (got %q)", name, value)
+	}
+	clean := filepath.ToSlash(filepath.Clean(value))
+	if clean == ".." || strings.HasPrefix(clean, "../") {
+		return fmt.Errorf("%s must stay inside the project root (got %q)", name, value)
+	}
+	if err := validateSafe(name, value); err != nil {
+		return err
+	}
+	return nil
 }
 
 func validateSafe(name, value string) error {

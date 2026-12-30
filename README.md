@@ -57,7 +57,7 @@ deploy:
 - **没有兼容层**：旧字段名（`project.dev.script` / `project.check.steps` / `deploy.build_script` / `deploy.remote.build_script` / `deploy.remote.migrate_script`）已删除，出现即报错并提示新名字。
 - **未知字段直接报错**：写错字段名不会静默沿用旧行为。
 - **行为开关必须显式写**：`deploy.bump`、`project.check.smoke.enabled` 不给默认值；纯参数（`timeout` / `port` / `install_args`）保留默认并由模板写明。
-- `project.dev.run` 必须恰好一条（dev 是前台进程）；`deploy.run` / `deploy.remote.run` / `deploy.remote.migrate` / `project.check.run` 可以是空列表（跳过）。
+- `project.dev.run` 必须恰好一条（dev 是前台进程）；`deploy.run` / `deploy.remote.run` / `deploy.remote.copy` / `project.check.run` 可以是空列表（跳过）。
 
 ## `dev`（别名 `d`）
 
@@ -241,7 +241,7 @@ runbook init          # 生成 runbook.yml；已存在时报错
 runbook i -f          # 覆盖已存在的文件
 ```
 
-生成文件按子命令分段：`project:`（`layout` / `dev.run` / `start` / `check.run` + `check.smoke`）与 `deploy:`（`mode` / `level` / `bump` / `run`，远端只留 4 个字段，示例以注释给出），不含 `version` 字段；文件随项目进 git，只放非敏感配置，凭据留在被 gitignore 的 `.env.production`。
+生成文件按子命令分段：`project:`（`layout` / `dev.run` / `start` / `check.run` + `check.smoke`）与 `deploy:`（`bump` / `run` / `local: {}`，远端示例以注释给出 `host` / `app_dir` / `service` / `copy` / `run`），不含 `version` 字段；文件随项目进 git，只放非敏感配置，凭据留在被 gitignore 的 `.env.production`。
 
 | Flag | 说明 |
 | --- | --- |
@@ -252,28 +252,29 @@ runbook i -f          # 覆盖已存在的文件
 读取项目根 `runbook.yml` 的 `deploy:` 段，校验后执行「版本号递增 → `deploy.run` 本地预检 → 本机重启 / 服务器 pull 重启」：
 
 - 版本递增：文件由 `project.layout` 推导——workspace 是 `apps/server/package.json`，single 是根 `package.json`——递增后提交 `chore(release): vX.Y.Z`；`bump` 一个键就是目标级别（`patch` / `minor` / `major`），写 `none` 跳过递增。
-- 分工固定：**本地负责构建/预检，远端只负责把服务跑起来**。`deploy.run` 在本机顺序执行（如 `bun run build`、`bunx tsc --noEmit`），产物不上传，所以目标机需要的编译（如 Tailwind 产物不进 git）写在 `remote.run`。
+- 分工固定：**本机负责构建，远端只负责收产物并跑服务**。`deploy.run` 在本机顺序执行（如 `bun run css:build`、`bunx tsc --noEmit`）；打包产物不进 git，靠 `remote.copy` 列出的路径 rsync 到 `app_dir`，服务器上不做任何编译（小机子编译太慢）。
 - 目标就是 `deploy` 段里声明的那个子段，且只能声明一个：`deploy.local` 或 `deploy.remote`。
 - `deploy.local`：本机部署，没有别的输入——复用 `internal/proc` 以 `NODE_ENV=production`（即 `-m production`，会加载 `.env.production`）重启后端并轮询健康检查，端口与健康路径取 `project.start`。
-- `deploy.remote`：服务器上保留一份整仓 git 克隆，**不上传任何文件**。要配的只有 4 个字段——`host` / `app_dir` / `service` / `run`，其余全部推导：
+- `deploy.remote`：服务器上保留一份整仓 git 克隆，**源码只走 git，不上传代码**，只有 `copy` 里的打包产物会被 rsync 过去。要配的只有 `host` / `app_dir` / `service` / `copy` / `run`，其余全部推导：
 
 ```yaml
 deploy:
   bump: patch                      # patch | minor | major | none
-  run: []                          # 本地构建/预检（产物不上传）
+  run: [bun run css:build]         # 本地构建，打包在这台机器做
   remote:                          # 声明这一段 = 部署到服务器（本机部署写 local: {}）
     host: aly1                     # ssh 别名
     app_dir: /srv/hono-cms         # 服务器上已有的克隆（不会自动 clone）
     service: hono-cms              # systemd unit
-    run:                           # pull 之后、重启之前逐条执行
-      - bun run css:build
+    copy:                          # 打包产物 rsync 到 app_dir（服务器不编译）
+      - app/assets/builds
+    run: []                        # 服务器上不跑构建命令
 ```
 
   流水线固定五步：
   1. 校验当前检出的分支已 push：无 upstream / 落后上游 / 领先上游（未加 `--push`）都会中止；`--push` 先 `git push origin HEAD:<branch>`。分支不配置，永远跟随当前检出。
   2. 预检远端：`app_dir` 必须是已有克隆（不会自动 clone），并检查 `git` / `curl` / `bun` 就位。
   3. `git fetch --prune origin` + `git merge --ff-only origin/<branch>`（`--hard` 改为 `reset --hard`），随后校验远端 `HEAD` 与本地 `HEAD` 一致。
-  4. `bun install --frozen-lockfile`（固定命令，不配置参数与镜像）→ `remote.run` 以多行安全脚本下发（`set -eu` + `cd app_dir` + 逐条命令），任一命令失败即中止，不会重启。
+  4. `bun install --frozen-lockfile`（固定命令，不配置参数与镜像）→ `rsync -az` 把 `remote.copy` 里每个本地路径送到 `app_dir` 的同名目录 → `remote.run` 以多行安全脚本下发（`set -eu` + `cd app_dir` + 逐条命令），任一命令失败即中止，不会重启。
   5. `systemctl restart <service>` → 轮询 `project.start.health_path`（30s 预算）→ 输出 old/new commit 与回滚命令（`git reset --hard <old> && systemctl restart <service>`）。
 - deploy 不感知数据库：库在哪、怎么备份、要不要迁移都是项目自己的事（`remote.run` 里想跑就跑，服务启动时自迁移也行），工具只负责"跑命令、失败即停"，不为任何应用层动作留配置位。
 - 运行期数据（库、上传目录、`.env.production`）由项目 `.gitignore` 保证不被 git 管，因此不需要 rsync 排除清单。
