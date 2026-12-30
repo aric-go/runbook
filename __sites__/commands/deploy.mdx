@@ -57,7 +57,7 @@ deploy:
 2. `mode` ∈ `local` / `remote`；`level` ∈ `patch` / `minor` / `major`；`bump` 必须显式写 `true` / `false`；升版本的文件由布局推导（workspace `apps/server/package.json`、single 根 `package.json`）。
 3. 命令条目不能为空字符串（写成空会报 `deploy.run[n] is empty`）。
 4. `project.start` 的 `port`（1–65535）与 `health_path`（以 `/` 开头且无空白/引号）必须可用，两种模式都读它。
-5. `mode: local`：布局声明了 `env_file` 时该文件必须存在（错误为 `restarting in production needs <env_file>`），端口与健康路径取 `project.start`，健康预算固定 10s。
+5. `mode: local`：按 `-m production` 起进程（`NODE_ENV=production`，Bun 自动加载 `.env.production`，缺文件不报错），端口与健康路径取 `project.start`，健康预算固定 10s。
 6. `mode: remote`：要求 `remote.host` / `remote.app_dir` / `remote.service`，三个字符串字段禁止空白、引号与 shell 元字符；`remote.run` 可空。
 7. 依赖预检：本机 `git`，`local` 额外 `bun`，`remote` 额外 `ssh` 与 `curl`。
 

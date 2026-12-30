@@ -1,5 +1,5 @@
 # runbook.yml —— 项目级配置（随项目进 git，仅放非敏感配置）
-# 由 `runbook init` 生成；凭据仍放在被 gitignore 的 .env.production 等文件中
+# 由 `runbook init` 生成；凭据放 .env.<mode>（如 .env.production），那些文件被 gitignore
 #
 # 执行命令只有一种写法：run。值是「一条命令」或「命令列表」，每条原样交给平台
 # shell（sh -c / cmd /C）执行；列表按顺序执行、失败即停。没有裸词解析，没有
@@ -15,9 +15,6 @@ project:
     entry: src/index.ts                # 入口，相对 dir
     port: 3300
     health_path: /health
-    pid_file: .run/server.pid
-    log_file: .run/server.log
-    env_file: apps/server/.env.production   # 留空表示 --prod 时不校验
 
   # `runbook check`：先顺序跑 run，再按 smoke 起一次生产入口探 health_path 后停掉。
   # smoke 用独立的 .run/check.pid（不写日志，输出直接到终端），默认自动挑空闲端口，不会碰
@@ -26,7 +23,7 @@ project:
     run: []                            # 例如 ["bunx tsc --noEmit", "bun run css:build"]
     smoke:                             # 是否做冒烟是行为开关，必须显式写
       enabled: true                    # false = 只跑 run
-      env: production                  # NODE_ENV；production 且配置了 env_file 时校验其存在
+      mode: production                 # NODE_ENV 与 .env.<mode> 都由它决定（Vite 那套）
       port: 0                          # 0 = 自动分配空闲端口；写死端口用于验证端口相关代码
       timeout: 20s                     # 健康检查总预算
 

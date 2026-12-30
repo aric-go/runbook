@@ -366,7 +366,7 @@ func (r *deployRunner) deployLocal() error {
 	r.step("restart backend (production, port %d)", port)
 	if r.dryRun {
 		r.printCommand("runbook", "down")
-		r.printCommand("runbook", "start", "-p", strconv.Itoa(port), "--prod", "-H", healthPath, "-t", healthTimeout.String())
+		r.printCommand("runbook", "start", "-m", "production", "-p", strconv.Itoa(port), "-H", healthPath, "-t", healthTimeout.String())
 		return nil
 	}
 	if _, err := proc.Stop(proc.StopOptions{PidFile: pidFile, Grace: 500 * time.Millisecond, Diag: r.errOut}); err != nil {

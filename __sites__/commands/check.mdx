@@ -23,7 +23,7 @@ runbook check --no-smoke
 |------|------|------|
 | `--no-smoke` |  | 只跑 `run`，跳过 smoke |
 | `--port <int>` | `-p` | smoke 端口，`0` 表示自动挑空闲端口（默认取 `project.check.smoke.port`） |
-| `--env <name>` | `-e` | smoke 的 `NODE_ENV`，默认取 `project.check.smoke.env`（`production`） |
+| `--mode <name>` | `-m` | smoke 的模式（`NODE_ENV` 与 `.env.<mode>`），默认取 `project.check.smoke.mode`（`production`） |
 | `--timeout <dur>` | `-t` | smoke 健康检查预算，默认取 `project.check.smoke.timeout`（`20s`） |
 | `--dry-run` | `-n` | 只打印命令与 smoke 计划，不执行 |
 
@@ -53,7 +53,7 @@ project:
 | `run` | — | 命令或命令列表；空列表时跳过，check 只做 smoke。`project.check` 段必须存在 |
 | `smoke` | — | 必须显式写整个对象；缺省不猜 |
 | `smoke.enabled` | — | 必须显式写 `true` / `false`；`false` 只跑 `run` |
-| `smoke.env` | `production` | `production` 且配置了 `project.start.env_file` 时校验该文件存在 |
+| `smoke.mode` | `production` | 决定 `NODE_ENV` 与 `.env.<mode>`；文件本身由 Bun 加载，缺失不报错 |
 | `smoke.port` | `0` | `0` 由内核分配空闲端口；写死端口用于验证端口相关代码 |
 | `smoke.timeout` | `20s` | smoke 健康检查总预算 |
 
@@ -81,7 +81,7 @@ runbook check -e development # 本机没有 .env.production 时退让
 ## 注意
 
 - smoke 与正在运行的 `start` / `dev` 完全隔离：不读它们的 pid，不会杀掉它们，也不会把它们的健康响应当成本次 smoke 通过。
-- `smoke.env: production` 且配置了 `env_file` 时，本机缺少该文件会直接失败并提示，用 `--env development` 退让。
+- 本机没有生产凭据时用 `-m development` 或把 `smoke.mode` 写成 `development`，smoke 就不会去碰 `.env.production`。
 - 中断过的运行可能残留 `.run/check.pid`，下次 check 会先清理。
 - `run` 只放非交互、有明确退出码的命令；长驻或交互式命令请交给 `dev`。
 - Windows 仅保证编译通过，smoke 阶段会提示改用 `--no-smoke`。

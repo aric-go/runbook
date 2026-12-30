@@ -33,13 +33,13 @@ commands:
     short: "Start the backend server in the background"
     long: |
       Locate the project root and start the server entry described by runbook.yml project.start
-      (dir, entry, port, health path, pid_file, log_file). Workspace projects default to
-      apps/server + src/index.ts + .run/server.pid + .run/server.log; single-package projects
-      set project.layout: single. Polls the health path until ready; on failure prints the last
-      log lines and removes the PID.
-    prod_usage: "Use production environment (NODE_ENV=production)"
+      (dir, entry, port, health path). Workspace projects default to apps/server + src/index.ts;
+      single-package projects set project.layout: single. The pid and log files are fixed at
+      .run/server.pid and .run/server.log. The mode sets NODE_ENV and, Vite-style, picks the
+      dotenv file .env.<mode> (it must exist for any mode other than development).
+      Polls the health path until ready; on failure prints the last log lines and removes the PID.
     port: "Backend port"
-    env: "NODE_ENV value"
+    mode: "Mode: sets NODE_ENV and picks the dotenv file .env.<mode> (default: development)"
     health_path: "Health check path"
     timeout: "Health check timeout, e.g. 10s"
   down:
@@ -78,11 +78,11 @@ commands:
       project.start.health_path to answer and stops it again. It never touches
       project.start.pid_file, so a running dev or background server is neither killed
       nor mistaken for the smoke instance. smoke.enabled: false skips the whole phase;
-      varying its env/port/timeout needs no flags at all. smoke.port: 0 asks the kernel
+      varying its mode/port/timeout needs no flags at all. smoke.port: 0 asks the kernel
       for a free port, set a fixed port to exercise port-dependent code.
     no_smoke: "Run only project.check.run, skip the smoke phase"
     port: "Smoke port, 0 picks a free port (default: project.check.smoke.port)"
-    env: "NODE_ENV for the smoke process (default: project.check.smoke.env, production)"
+    mode: "Mode for the smoke process: sets NODE_ENV and picks .env.<mode> (default: project.check.smoke.mode, production)"
     timeout: "Smoke health check budget (default: project.check.smoke.timeout, 20s)"
     dry_run: "Print the commands and smoke plan without running anything"
     dry_run_notice: "dry-run: no changes will be made"

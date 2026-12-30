@@ -24,7 +24,6 @@ type Layout struct {
 	HealthPath string // default health check path
 	PidFile    string // relative to root
 	LogFile    string // relative to root
-	EnvFile    string // relative to root; empty means no requirement
 }
 
 // DefaultLayout is the zero-config workspace convention.
@@ -37,7 +36,6 @@ func DefaultLayout() Layout {
 		HealthPath: "/health",
 		PidFile:    filepath.Join(RunDir, PIDName),
 		LogFile:    filepath.Join(RunDir, LogName),
-		EnvFile:    filepath.Join(ServerDir, ".env.production"),
 	}
 }
 
@@ -111,10 +109,9 @@ func (l Layout) Normalize() Layout {
 // StartAbs is the absolute working directory of the server process.
 func (l Layout) StartAbs(root string) string { return filepath.Join(root, l.StartDir) }
 
-// PidAbs / LogAbs / EnvAbs resolve the runtime files against the project root.
+// PidAbs / LogAbs resolve the runtime files against the project root.
 func (l Layout) PidAbs(root string) string { return filepath.Join(root, l.PidFile) }
 func (l Layout) LogAbs(root string) string { return filepath.Join(root, l.LogFile) }
-func (l Layout) EnvAbs(root string) string { return filepath.Join(root, l.EnvFile) }
 
 // LayoutResolver reports the layout declared by <root>/runbook.yml. ok is false
 // when the file does not exist, in which case the walk-up falls back to the

@@ -87,6 +87,10 @@ var keyHints = map[string]string{
 	"deploy.remote.install_args":   "removed, always bun install --frozen-lockfile",
 	"deploy.remote.bun_registry":   "removed, bun install uses the server default registry",
 	"deploy.local":                 "removed, taken from project.start",
+	"project.start.pid_file":       "removed, fixed at .run/server.pid",
+	"project.start.env_file":       "removed, the dotenv file is .env.<mode>",
+	"project.check.smoke.env":      "renamed to project.check.smoke.mode",
+	"project.start.log_file":       "removed, fixed at .run/server.log",
 	"deploy.version_file":          "removed, derived from project.layout (package.json or apps/server/package.json)",
 }
 
@@ -114,9 +118,6 @@ type StartConfig struct {
 	Entry      string `mapstructure:"entry"`
 	Port       int    `mapstructure:"port"`
 	HealthPath string `mapstructure:"health_path"`
-	PidFile    string `mapstructure:"pid_file"`
-	LogFile    string `mapstructure:"log_file"`
-	EnvFile    string `mapstructure:"env_file"`
 }
 
 // CheckConfig mirrors the project.check section read by `runbook check`.
@@ -129,7 +130,7 @@ type CheckConfig struct {
 // check. Whether it runs is a behaviour switch, so enabled must be written.
 type SmokeConfig struct {
 	Enabled *bool         `mapstructure:"enabled"`
-	Env     string        `mapstructure:"env"`
+	Mode    string        `mapstructure:"mode"`
 	Port    int           `mapstructure:"port"`
 	Timeout time.Duration `mapstructure:"timeout"`
 }
@@ -167,8 +168,8 @@ func (c ProjectConfig) ValidateCheck() (CheckConfig, error) {
 	if smoke.Enabled == nil {
 		return cfg, fmt.Errorf("project.check.smoke.enabled must be set to true or false")
 	}
-	if smoke.Env == "" {
-		smoke.Env = "production"
+	if smoke.Mode == "" {
+		smoke.Mode = "production"
 	}
 	if smoke.Timeout == 0 {
 		smoke.Timeout = 20 * time.Second
@@ -224,15 +225,6 @@ func (c ProjectConfig) Layout() project.Layout {
 	}
 	if s := c.Project.Start.HealthPath; s != "" {
 		l.HealthPath = s
-	}
-	if s := c.Project.Start.PidFile; s != "" {
-		l.PidFile = s
-	}
-	if s := c.Project.Start.LogFile; s != "" {
-		l.LogFile = s
-	}
-	if s := c.Project.Start.EnvFile; s != "" {
-		l.EnvFile = s
 	}
 	return l.Normalize()
 }
@@ -347,13 +339,6 @@ func (c ProjectConfig) ValidateDeploy(root string, layout project.Layout) (Deplo
 	}
 
 	if cfg.Mode == "local" {
-		// A production restart needs the env file when the layout declares one.
-		if layout.EnvFile != "" {
-			envFile := layout.EnvAbs(root)
-			if _, err := os.Stat(envFile); err != nil {
-				return cfg, fmt.Errorf("restarting in production needs %s: %w", layout.EnvFile, err)
-			}
-		}
 		return cfg, nil
 	}
 

@@ -230,9 +230,6 @@ func TestProjectLayoutOverrides(t *testing.T) {
     entry: app/server.tsx
     port: 3210
     health_path: api/health
-    pid_file: tmp/server.pid
-    log_file: tmp/server.log
-    env_file: .env.production
 `
 	if err := os.WriteFile(filepath.Join(dir, ProjectFileName), []byte(yml), 0644); err != nil {
 		t.Fatal(err)
@@ -251,8 +248,13 @@ func TestProjectLayoutOverrides(t *testing.T) {
 	if l.HealthPath != "/api/health" {
 		t.Fatalf("health path = %q", l.HealthPath)
 	}
-	if l.PidFile != "tmp/server.pid" || l.LogFile != "tmp/server.log" || l.EnvFile != ".env.production" {
-		t.Fatalf("runtime paths not overridden: %+v", l)
+	if l.PidFile != filepath.Join(project.RunDir, project.PIDName) || l.LogFile != filepath.Join(project.RunDir, project.LogName) {
+		t.Fatalf("runtime files must stay fixed: %+v", l)
+	}
+	// env_file is gone: the dotenv file follows the mode (.env.<mode>), which is
+	// what bun itself loads for NODE_ENV, so nothing is configured or validated.
+	if _, err := os.Stat(filepath.Join(dir, ".env.production")); err == nil {
+		t.Fatal("no env file should be required by layout")
 	}
 	if cmd, err := cfg.DevRun(); err != nil || cmd != "bun run serve" {
 		t.Fatalf("DevRun = %q, %v", cmd, err)
@@ -325,16 +327,15 @@ deploy:
 	}
 }
 
-func TestValidateDeployLocalRequiresEnvFileOnlyWhenDeclared(t *testing.T) {
+func TestValidateDeployLocalNeedsNoEnvFile(t *testing.T) {
+	// Vite semantics: the mode picks .env.<mode> and bun loads it when present,
+	// so a missing file is not a deploy-time error.
 	root := t.TempDir()
-	single := ProjectConfig{Project: ProjectSection{Layout: project.LayoutSingle},
-		Deploy: DeployConfig{Mode: "local", Bump: boolPtr(true)}}
-	if _, err := single.ValidateDeploy(root, single.Layout()); err != nil {
-		t.Fatalf("single layout must not require an env file: %v", err)
-	}
-	workspace := ProjectConfig{Deploy: DeployConfig{Mode: "local", Bump: boolPtr(true)}}
-	if _, err := workspace.ValidateDeploy(root, project.DefaultLayout()); err == nil || !strings.Contains(err.Error(), "apps/server/.env.production") {
-		t.Fatalf("workspace layout declares an env file, so its absence must fail: %v", err)
+	for _, layout := range []project.Layout{project.DefaultLayout(), project.DefaultSingleLayout()} {
+		c := ProjectConfig{Deploy: DeployConfig{Mode: "local", Bump: boolPtr(true)}}
+		if _, err := c.ValidateDeploy(root, layout); err != nil {
+			t.Fatalf("%s layout: %v", layout.Kind, err)
+		}
 	}
 }
 
@@ -359,7 +360,7 @@ func TestValidateCheckDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ValidateCheck: %v", err)
 	}
-	if got.Smoke.Env != "production" || got.Smoke.Port != 0 || got.Smoke.Timeout != 20*time.Second {
+	if got.Smoke.Mode != "production" || got.Smoke.Port != 0 || got.Smoke.Timeout != 20*time.Second {
 		t.Fatalf("unexpected defaults: %+v", got.Smoke)
 	}
 	if len(got.Run) != 0 {
@@ -372,7 +373,7 @@ func TestValidateCheckKeepsOverrides(t *testing.T) {
 		Run: Commands{"  bunx tsc --noEmit  ", "bun run css:build"},
 		Smoke: &SmokeConfig{
 			Enabled: boolPtr(false),
-			Env:     "development",
+			Mode:    "development",
 			Port:    3210,
 			Timeout: 5 * time.Second,
 		},
@@ -384,7 +385,7 @@ func TestValidateCheckKeepsOverrides(t *testing.T) {
 	if len(got.Run) != 2 || got.Run[0] != "bunx tsc --noEmit" || got.Run[1] != "bun run css:build" {
 		t.Fatalf("run not trimmed: %v", got.Run)
 	}
-	if *got.Smoke.Enabled || got.Smoke.Env != "development" || got.Smoke.Port != 3210 || got.Smoke.Timeout != 5*time.Second {
+	if *got.Smoke.Enabled || got.Smoke.Mode != "development" || got.Smoke.Port != 3210 || got.Smoke.Timeout != 5*time.Second {
 		t.Fatalf("overrides lost: %+v", got.Smoke)
 	}
 }

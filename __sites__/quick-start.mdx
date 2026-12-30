@@ -57,7 +57,7 @@ runbook d
 
 ```bash
 runbook start             # NODE_ENV=development，端口 3300
-runbook up -P             # 生产模式，配置了 project.start.env_file 时校验其存在
+runbook up -m production  # 生产模式：NODE_ENV=production + .env.production
 runbook start -p 3399     # 覆盖端口
 ```
 

@@ -36,7 +36,6 @@ project:
     health_path: /api/health
     pid_file: .run/server.pid
     log_file: .run/server.log
-    env_file: .env.production    # 留空表示 --prod 不校验
 ```
 
 未声明的字段回落到该布局的默认值；`-p/--port`、`-H/--health-path` 等 flag 仍可临时覆盖。
@@ -126,20 +125,19 @@ runbook -c apps/web bump -l patch -p beta -V   # -V 输出诊断到 stderr
 - PID 经临时文件原子写入 `project.start.pid_file`（默认 `.run/server.pid`），stdout/stderr 追加到 `project.start.log_file`（默认 `.run/server.log`）；进程以 `Setsid` 脱离终端。
 - 幂等：若 PID 存活则直接提示已运行；若为陈旧 PID 则清理后启动。
 - 轮询 `http://localhost:<port><health_path>`（端口与路径取 `project.start`，flag 可覆盖；默认 10s，间隔 250ms）；失败时杀掉子进程、清除 PID 并打印日志尾部 20 行。
-- `--prod` 仅在 `project.start.env_file` 非空时校验该文件存在。
+- 环境由 `-m/--mode` 决定，跟 Vite 一样：`NODE_ENV=<mode>`，dotenv 文件就是 `.env.<mode>`（`development` → `.env.development`，`production` → `.env.production`）。runbook 不读也不校验这些文件——Bun 自己按 `NODE_ENV` 加载，有没有都照常启动。
 
 ```sh
 runbook start              # 本地，NODE_ENV=development
-runbook up -P              # 生产，NODE_ENV=production
+runbook up -m production   # 生产，NODE_ENV=production + .env.production
 runbook start -p 3399      # 覆盖端口
 runbook start -H /ready -t 3s
 ```
 
 | Flag | 说明 |
 | --- | --- |
-| `-P, --prod` | 设 `NODE_ENV=production`（配置了 `env_file` 时校验其存在） |
 | `-p, --port <int>` | 后端端口，默认取 `project.start.port`（workspace 布局为 `3300`） |
-| `-e, --env <name>` | `NODE_ENV` 值，默认 `development`；与 `--prod` 冲突时报错 |
+| `-m, --mode <name>` | 模式，默认 `development`：决定 `NODE_ENV` 与 `.env.<mode>` |
 | `-H, --health-path <path>` | 健康检查路径，默认取 `project.start.health_path`（缺省 `/health`） |
 | `-t, --timeout <dur>` | 健康检查超时，默认 `10s` |
 
@@ -215,7 +213,7 @@ project:
       - bun run css:build
     smoke:                        # 行为开关，必须显式写
       enabled: true               # false = 只跑 run
-      env: production             # production 且配了 env_file 时校验其存在
+      mode: production            # 决定 NODE_ENV 与 .env.<mode>
       port: 0                     # 0 = 自动挑空闲端口
       timeout: 20s
 ```
@@ -231,7 +229,7 @@ runbook check -e development   # 本机没有 .env.production 时退让（flag �
 | --- | --- |
 | `--no-smoke` | 只跑 `run`，跳过 smoke |
 | `-p, --port <int>` | smoke 端口，`0` 表示自动分配（默认取 `project.check.smoke.port`） |
-| `-e, --env <name>` | smoke 的 `NODE_ENV`，默认取 `project.check.smoke.env` |
+| `-m, --mode <name>` | smoke 的模式，默认取 `project.check.smoke.mode`（`production`） |
 | `-t, --timeout <dur>` | smoke 健康检查预算，默认取 `project.check.smoke.timeout`（`20s`） |
 | `-n, --dry-run` | 只打印步骤与 smoke 计划 |
 
@@ -256,7 +254,7 @@ runbook i -f          # 覆盖已存在的文件
 
 - 版本递增：文件由 `project.layout` 推导——workspace 是 `apps/server/package.json`，single 是根 `package.json`——递增后提交 `chore(release): vX.Y.Z`；`deploy.bump: false` 可跳过。
 - `deploy.run` 非空时在项目根顺序执行，作为本地预检（其产物不上传，远端构建用 `remote.run`）。
-- `mode: local`：复用 `internal/proc` 以 `NODE_ENV=production` 重启后端并轮询健康检查；端口与健康路径取 `project.start`，布局声明了 `env_file` 时就要求它存在。
+- `mode: local`：复用 `internal/proc` 以 `NODE_ENV=production`（即 `-m production`，会加载 `.env.production`）重启后端并轮询健康检查；端口与健康路径取 `project.start`。
 - `mode: remote`：服务器上保留一份整仓 git 克隆，**不上传任何文件**。要配的只有 4 个字段——`host` / `app_dir` / `service` / `run`，其余全部推导：
 
 ```yaml

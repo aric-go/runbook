@@ -23,7 +23,7 @@ import (
 func newCheckCmd() *cobra.Command {
 	var noSmoke, dryRun bool
 	var port int
-	var env string
+	var mode string
 	var timeout time.Duration
 
 	c := &cobra.Command{
@@ -52,8 +52,8 @@ func newCheckCmd() *cobra.Command {
 			if !cmd.Flags().Changed("port") {
 				port = cfg.Smoke.Port
 			}
-			if !cmd.Flags().Changed("env") {
-				env = cfg.Smoke.Env
+			if !cmd.Flags().Changed("mode") {
+				mode = cfg.Smoke.Mode
 			}
 			if !cmd.Flags().Changed("timeout") {
 				timeout = cfg.Smoke.Timeout
@@ -69,7 +69,7 @@ func newCheckCmd() *cobra.Command {
 				root:    root,
 				layout:  layout,
 				port:    port,
-				env:     env,
+				mode:    mode,
 				timeout: timeout,
 				out:     out,
 				errOut:  errOut,
@@ -90,8 +90,8 @@ func newCheckCmd() *cobra.Command {
 				if port != 0 {
 					label = strconv.Itoa(port)
 				}
-				fmt.Fprintf(out, "  [dry-run] ▸ smoke: start entry on :%s (NODE_ENV=%s, pid %s)\n",
-					label, env, rel(root, pidFile))
+				fmt.Fprintf(out, "  [dry-run] ▸ smoke: start entry on :%s (mode %s, pid %s)\n",
+					label, mode, rel(root, pidFile))
 				return nil
 			}
 
@@ -117,7 +117,7 @@ func newCheckCmd() *cobra.Command {
 	}
 	c.Flags().BoolVar(&noSmoke, "no-smoke", false, viper.GetString("commands.check.no_smoke"))
 	c.Flags().IntVarP(&port, "port", "p", 0, viper.GetString("commands.check.port"))
-	c.Flags().StringVarP(&env, "env", "e", "", viper.GetString("commands.check.env"))
+	c.Flags().StringVarP(&mode, "mode", "m", "", viper.GetString("commands.check.mode"))
 	c.Flags().DurationVarP(&timeout, "timeout", "t", 0, viper.GetString("commands.check.timeout"))
 	c.Flags().BoolVarP(&dryRun, "dry-run", "n", false, viper.GetString("commands.check.dry_run"))
 	return c
@@ -132,7 +132,7 @@ type smokePlan struct {
 	root    string
 	port    int
 	layout  project.Layout
-	env     string
+	mode    string
 	timeout time.Duration
 	out     io.Writer
 	errOut  io.Writer
@@ -161,11 +161,6 @@ func (p smokePlan) run() (int, error) {
 			return 0, err
 		}
 	}
-	if p.env == "production" && p.layout.EnvFile != "" {
-		if _, err := os.Stat(p.layout.EnvAbs(p.root)); err != nil {
-			return 0, fmt.Errorf("missing %s for the smoke phase (use --env development to skip): %w", p.layout.EnvFile, err)
-		}
-	}
 	pidFile := p.pidFile()
 
 	// A smoke server left behind by an interrupted run must not turn the next
@@ -176,12 +171,12 @@ func (p smokePlan) run() (int, error) {
 	}
 
 	healthURL := fmt.Sprintf("http://localhost:%d%s", port, p.layout.HealthPath)
-	fmt.Fprintf(p.out, "▸ smoke: start entry on :%d (NODE_ENV=%s)\n", port, p.env)
+	fmt.Fprintf(p.out, "▸ smoke: start entry on :%d (mode %s)\n", port, p.mode)
 	pid, err := proc.Start(proc.StartOptions{
 		Dir:       p.layout.StartAbs(p.root),
 		Program:   bun,
 		Args:      []string{p.layout.Entry},
-		Env:       append(os.Environ(), "PORT="+strconv.Itoa(port), "NODE_ENV="+p.env),
+		Env:       append(os.Environ(), "PORT="+strconv.Itoa(port), "NODE_ENV="+p.mode),
 		PidFile:   pidFile,
 		Out:       p.errOut,
 		HealthURL: healthURL,

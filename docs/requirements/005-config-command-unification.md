@@ -72,7 +72,7 @@
 1. 未知键报错：`runbook.yml has unknown keys: project.dev.script (renamed to project.dev.run)`。
 2. 值形状严格：`run: [42]` 报错而不是强转成 `"42"`；空字符串条目报 `deploy.run[1] is empty`。
 3. 行为开关必须显式：`deploy.bump`、`project.check.smoke`、`project.check.smoke.enabled` 缺省即报错。
-4. 只有纯参数保留默认（`smoke.env` / `.port` / `.timeout` / `deploy.level`），且模板逐行写明默认值；其余"能推导的"一律不配置（见 §11）。
+4. 只有纯参数保留默认（`smoke.mode` / `.port` / `.timeout` / `deploy.level`），且模板逐行写明默认值；其余"能推导的"一律不配置（见 §11）。
 
 
 ***
@@ -86,7 +86,7 @@
 | `project.dev.script: dev` | `project.dev.run: bun run dev` | 必须恰好一条；多条报错 |
 | `project.check.steps: [...]` | `project.check.run: [...]` | 0..n 条，空列表跳过 |
 | `project.check.smoke: true` | `project.check.smoke: { enabled: true, ... }` | `smoke` 段必须存在 |
-| `project.check.env` / `port` / `timeout` | `project.check.smoke.env` / `.port` / `.timeout` | 参数，带默认 |
+| `project.check.env` / `port` / `timeout` | `project.check.smoke.mode` / `.port` / `.timeout` | 参数，带默认 |
 | `deploy.build_script: "..."` | `deploy.run: [...]` | 本地预检，0..n 条 |
 | `deploy.remote.build_script` | `deploy.remote.run: [...]` | pull 之后、重启之前 |
 | `deploy.remote.migrate_script: "..."` | `deploy.remote.run: [...]` | 迁移没有特权，就是一条命令（§11 已删除 `remote.migrate`） |
@@ -109,7 +109,6 @@ project:
     health_path: /api/health
     pid_file: .run/server.pid
     log_file: .run/server.log
-    env_file: .env.production
   check:
     run:
       - bunx tsc --noEmit
@@ -144,7 +143,7 @@ deploy:
 | `deploy.bump` | 报错 | 要不要改版本文件是有副作用的开关 |
 | `project.dev.run` | 报错（存在 `runbook.yml` 时） | 猜测 `package.json` 的 `dev` 就是隐式 |
 | `run` 列表缺省 | 空列表 | "没有命令要跑"是唯一自然读法，不涉及猜测 |
-| `smoke.env` / `.port` / `.timeout` | `production` / `0` / `20s` | 纯参数，模板写明 |
+| `smoke.mode` / `.port` / `.timeout` | `production` / `0` / `20s` | 纯参数，模板写明 |
 | `deploy.level` | `patch` | 纯参数，模板写明 |
 | deploy 的健康预算 | local `10s`、remote `30s` | 固定常量，不开放配置 |
 | deploy 的依赖安装 | `bun install --frozen-lockfile` | 固定命令，不开放参数与镜像 |
@@ -288,7 +287,7 @@ runbook check && runbook deploy -n
 
 | 字段 | 处置 | 依据 |
 | --- | --- | --- |
-| `deploy.local`（`api_port` / `health_path` / `health_timeout` / `env_file`） | 整段删除 | 端口与健康路径取 `project.start`；健康预算固定 10s；`env_file` 只在布局声明时要求存在 |
+| `deploy.local`（`api_port` / `health_path` / `health_timeout` / `env_file`） | 整段删除 | 端口与健康路径取 `project.start`；健康预算固定 10s；环境文件按 `-m <mode>` 推成 `.env.<mode>` |
 | `remote.branch` | 删除 | 永远跟随当前检出分支（`localBranch()`），配置只会和 HEAD 不一致 |
 | `remote.public_url` | 删除 | 只探服务自身健康路径，公网可达性不是部署的前置条件 |
 | `remote.api_port` / `health_path` / `health_timeout` | 删除 | 取 `project.start.port` / `.health_path`；预算固定 30s |

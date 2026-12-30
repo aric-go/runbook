@@ -202,7 +202,7 @@ project:
 | --------- | ------------ | ----------------------------------------------------- |
 | `steps`   | `[]`         | 空数组 = 跳过步骤阶段，check 等于只做 smoke                         |
 | `smoke`   | `true`       | `false` 时 check 只跑 steps                              |
-| `env`     | `production` | 传给子进程的 `NODE_ENV`；`production` 且配置了 `env_file` 时校验其存在 |
+| `mode`    | `production` | 传给子进程的 `NODE_ENV`；`.env.<mode>` 由 Bun 自己加载，缺文件不报错  |
 | `port`    | `0`          | `0` = 由 runbook 挑一个空闲端口；写死端口用于验证端口相关代码                |
 | `timeout` | `20s`        | smoke 健康检查总预算（与 `start -t` 同义）                        |
 
@@ -275,7 +275,7 @@ project:
 | ----------------- | ----------------------------------------------------------- |
 | step 失败           | 立即中止，带步骤名与退出码，退出码非零                                         |
 | smoke 起不来 / 不健康   | 杀掉子进程、删掉临时 pid、打日志尾部、退出码非零                                  |
-| `env_file` 缺失     | 明确报错（与 `start --prod` 一致），提示 `--env development` 退让         |
+| 生产凭据缺失         | 不再报错：`smoke.mode` 只设 `NODE_ENV`，`.env.<mode>` 由 Bun 自己加载       |
 | `ps` 遇 stale pid  | 正常输出，退出码 0（观察命令不应因残留文件变红）；仅 `--json` + 显式 `--check` 时用退出码表达 |
 | `ps` 遇 pid 文件内容损坏 | 退出码非零，给出文件内容片段                                              |
 
@@ -327,7 +327,7 @@ project:
 
 * `internal/config/project.go`：`ProjectSection.Check CheckConfig`（`steps`/`smoke`/`env`/`port`/`timeout`）+ `Layout` 外的默认值归一。
 
-* `cmd/check.go`：`newCheckCmd()`，`--no-smoke` / `-p/--port` / `-e/--env` / `-t/--timeout` / `-n`。
+* `cmd/check.go`：`newCheckCmd()`，`--no-smoke` / `-p/--port` / `-m/--mode` / `-t/--timeout` / `-n`。
 
 * `cmd/script.go`：把 `deployRunner.runScript` 抽成可复用 `runScript(w, verbose, root, script)`。
 
