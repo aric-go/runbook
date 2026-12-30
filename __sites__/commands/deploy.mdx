@@ -44,7 +44,6 @@ deploy:
     service: app-api             # systemd unit
     run:                         # pull 之后、重启之前逐条执行
       - bun run css:build
-      - bun db/migrate.ts        # 迁移就是一条普通命令，deploy 不特殊对待
 ```
 
 除这八个字段外没有别的配置位：端口与健康路径取 `project.start`，分支跟随当前检出，`bun install --frozen-lockfile` 与 30s 健康预算都是固定行为。
@@ -55,7 +54,7 @@ deploy:
 
 执行前一次性完成，任一失败即返回且不触碰文件与远端：
 
-1. `runbook.yml` 存在；**任何未知字段直接报错**，已删掉的字段会给出改法提示（`deploy.local` → "taken from project.start"、`db_file` / `backup_dir` / `migrate` → "write it as a deploy.remote.run command"、`branch` → "deploy follows the checked-out branch"、`install_args` → "always bun install --frozen-lockfile" 等），不做兼容。
+1. `runbook.yml` 存在；**任何未知字段直接报错**，已删掉的字段会给出改法提示（`deploy.local` → "taken from project.start"、`db_file` / `backup_dir` → "deploy does not manage databases"、`migrate` → "deploy does not run migrations"、`branch` → "deploy follows the checked-out branch"、`install_args` → "always bun install --frozen-lockfile" 等），不做兼容。
 2. `mode` ∈ `local` / `remote`；`level` ∈ `patch` / `minor` / `major`；`bump` 必须显式写 `true` / `false`；`version_file` 缺省按布局（workspace `apps/web/package.json`、single `package.json`）。
 3. 命令条目不能为空字符串（写成空会报 `deploy.run[n] is empty`）。
 4. `project.start` 的 `port`（1–65535）与 `health_path`（以 `/` 开头且无空白/引号）必须可用，两种模式都读它。
@@ -99,7 +98,7 @@ runbook dp --hard                # 服务器有本地改动时重置到 origin/<
 - `runbook.yml` 纳入 git 但仍只存储非敏感配置；密钥、证书等留在 `.env.production` 等被忽略的文件中。
 - 运行期数据（库、上传目录、`.env.production`）由项目 `.gitignore` 保证不被 git 管，不需要任何排除清单。
 - 远端模式依赖目标主机已装 `bun` / `systemctl`，部署用户具备相应权限；先用 `deploy -n` 核对命令再真实执行。
-- 需要备份库、迁移、编译样式这类应用级动作时，写进 `remote.run`（命令里自带所需环境变量，如 `DATABASE_FILE=... bun db/migrate.ts`）；deploy 不做"成功才提交/失败回滚"的额外编排，失败即停，回滚按输出命令手工执行。
+- 需要编译样式、迁移、灌种子这类应用级动作时，写进 `remote.run`（命令自带所需环境变量即可）；备份库、清库属于运维动作，不进 `runbook.yml`，用项目自己的 justfile 或一条 `sqlite3 .backup` 手工做。deploy 不做"成功才提交/失败回滚"的额外编排，失败即停，回滚按输出命令手工执行。
 - Windows 上远端模式因缺少 `ssh` 会在依赖预检阶段报错。
 
 ## 相关

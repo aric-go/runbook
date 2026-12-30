@@ -48,5 +48,4 @@ deploy:
   #   app_dir: /srv/konstaui-bun-starter  # 服务器上已有的克隆（绝对路径）
   #   service: konstaui-bun-starter-api   # systemd unit
   #   run:                                # pull 之后、重启之前，逐条执行；空列表跳过
-  #     - bun run build
-  #     - bun db/migrate.ts
+  #     - bun run build                   # 备份、迁移、灌种子都写在这里，deploy 不另设字段

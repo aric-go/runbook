@@ -132,8 +132,6 @@ deploy:
     service: hono-cms
     run:
       - bun run css:build
-      - mkdir -p /srv/hono-cms/backups && sqlite3 /var/lib/hono-cms/app.sqlite3 ".backup /srv/hono-cms/backups/app-$(date +%Y%m%d-%H%M%S).sqlite3"
-      - DATABASE_FILE=/var/lib/hono-cms/app.sqlite3 bun db/migrate.ts
 ```
 
 （上面的 `remote` 是 §11 之后的最终形态：端口、健康路径、分支、install 参数都不再配置。）
@@ -297,7 +295,7 @@ runbook check && runbook deploy -n
 | `remote.api_port` / `health_path` / `health_timeout` | 删除 | 取 `project.start.port` / `.health_path`；预算固定 30s |
 | `remote.install_args` | 删除 | 固定 `bun install --frozen-lockfile`，跳过安装没有正当场景 |
 | `remote.bun_registry` | 删除 | 用服务器默认 registry，镜像属于机器配置而非项目配置 |
-| `remote.db_file` / `backup_dir` / `migrate` | 删除 | deploy 不管理数据库；备份与迁移写成 `remote.run` 里的一条命令（自己带 `DATABASE_FILE=`） |
+| `remote.db_file` / `backup_dir` / `migrate` | 删除 | deploy 不管理数据库：库路径按项目约定（样例是 Rails 的 `storage/production.sqlite3`），备份是运维动作，迁移在进程启动时 `db:prepare` 完成 |
 
 删除后 `remote` 只剩 `host` / `app_dir` / `service` / `run`；`deploy` 只剩 `mode` / `level` / `bump` / `run` / `version_file` / `remote`。
 
@@ -328,11 +326,9 @@ runbook check && runbook deploy -n
     service: hono-cms
     run:
       - bun run css:build
-      - mkdir -p /srv/hono-cms/backups && sqlite3 /var/lib/hono-cms/app.sqlite3 ".backup /srv/hono-cms/backups/app-$(date +%Y%m%d-%H%M%S).sqlite3"
-      - DATABASE_FILE=/var/lib/hono-cms/app.sqlite3 bun db/migrate.ts
 ```
 
-十行配置变四行，`deploy -n` 的输出也从"backup → migrate → restart"变成一条干净的 `remote.run` heredoc。
+十行配置变四行，`deploy -n` 的输出也从"backup → migrate → restart"变成一条干净的 `remote.run` heredoc。备份没有被搬进 `remote.run`：备份、清库属于运维动作，留在项目自己的 justfile 或手工 `sqlite3 .backup`；库的**准备**（迁移、建表）在进程启动时由 `db:prepare` 完成，部署只负责让新代码跑起来。
 
 ### 11.4 旧字段的报错提示
 
@@ -347,7 +343,8 @@ runbook check && runbook deploy -n
 | `remote.health_timeout` | fixed at 30s |
 | `remote.install_args` | always `bun install --frozen-lockfile` |
 | `remote.bun_registry` | bun install uses the server default registry |
-| `remote.db_file` / `backup_dir` / `migrate` / `migrate_script` | removed, write it as a `deploy.remote.run` command |
+| `remote.migrate` / `migrate_script` | removed, deploy does not run migrations |
+| `remote.db_file` / `backup_dir` | removed, deploy does not manage databases |
 
 ### 11.5 仍然保留的东西（刻意）
 

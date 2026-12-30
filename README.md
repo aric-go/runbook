@@ -272,7 +272,6 @@ deploy:
     service: hono-cms              # systemd unit
     run:                           # pull 之后、重启之前逐条执行
       - bun run css:build
-      - DATABASE_FILE=/var/lib/hono-cms/app.sqlite3 bun db/migrate.ts
 ```
 
   流水线固定五步：
@@ -281,7 +280,7 @@ deploy:
   3. `git fetch --prune origin` + `git merge --ff-only origin/<branch>`（`--hard` 改为 `reset --hard`），随后校验远端 `HEAD` 与本地 `HEAD` 一致。
   4. `bun install --frozen-lockfile`（固定命令，不配置参数与镜像）→ `remote.run` 以多行安全脚本下发（`set -eu` + `cd app_dir` + 逐条命令），任一命令失败即中止，不会重启。
   5. `systemctl restart <service>` → 轮询 `project.start.health_path`（30s 预算）→ 输出 old/new commit 与回滚命令（`git reset --hard <old> && systemctl restart <service>`）。
-- deploy 不感知数据库：备份、迁移都是项目自己写的 `run` 命令（上面示例里的 `sqlite3 .backup` 和 `db/migrate.ts` 就在 `remote.run` 里），工具只负责"跑命令、失败即停"，不为任何应用层动作留配置位。
+- deploy 不感知数据库：库在哪、怎么备份、要不要迁移都是项目自己的事（`remote.run` 里想跑就跑，服务启动时自迁移也行），工具只负责"跑命令、失败即停"，不为任何应用层动作留配置位。
 - 运行期数据（库、上传目录、`.env.production`）由项目 `.gitignore` 保证不被 git 管，因此不需要 rsync 排除清单。
 - 任何未知字段（含已删除的 `deploy.local` / `deploy.target` / `deploy.web_dist` / `deploy.remote.src` / `db_file` / `backup_dir` / `migrate` / `branch` / `public_url` / `api_port` / `health_path` / `health_timeout` / `install_args` / `bun_registry` 等）都会在加载 `runbook.yml` 时报错，不做兼容。
 - `-n/--dry-run` 只做配置与依赖预检并打印计划，不产生副作用；不再读取任何 `DEPLOY_*` / `BUN_REGISTRY` / `API_PORT` 环境变量。
