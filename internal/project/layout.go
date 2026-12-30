@@ -55,6 +55,26 @@ func DefaultSingleLayout() Layout {
 	}
 }
 
+// VersionFile is the package.json that bump/deploy increment: the repo root for a
+// single-package project, apps/server for a workspace. It is derived, never
+// configured — the layout already knows where the server lives.
+func (l Layout) VersionFile() string {
+	if l.Kind == LayoutSingle {
+		return PackageJSON
+	}
+	return filepath.Join(ServerDir, PackageJSON)
+}
+
+// VersionFileAt resolves the package.json to increment from the directory alone:
+// the server package inside a workspace tree, the root package.json otherwise.
+// It mirrors Layout.VersionFile for callers that never load runbook.yml (bump).
+func VersionFileAt(root string) string {
+	if hasWorkspaceLayout(root) {
+		return filepath.Join(ServerDir, PackageJSON)
+	}
+	return PackageJSON
+}
+
 // Normalize fills empty fields with the defaults of the layout kind, so a
 // partially specified runbook.yml section is always usable.
 func (l Layout) Normalize() Layout {

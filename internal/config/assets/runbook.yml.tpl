@@ -35,11 +35,11 @@ deploy:
   level: patch                         # patch | minor | major，可被位置参数覆盖
   bump: true                           # 行为开关，必须显式写；false 跳过版本递增
   run: []                              # 本地预检命令，如 [bunx tsc --noEmit]；产物不上传
-  version_file: apps/web/package.json  # 递增版本号的文件，single 布局填 package.json
 
   # deploy 只做这五步：pull → bun install --frozen-lockfile → run → systemctl restart → 健康检查。
-  # 端口 / 健康路径 / 分支都从 project.start 与 git 取，不在这里重复配置；
-  # 备份、迁移这类应用级动作写进 remote.run，deploy 不关心数据库。
+  # 端口 / 健康路径 / 分支 / 版本文件都推导：project.start、当前检出、layout（workspace 是
+  # apps/server/package.json，single 是根 package.json），不在这里重复配置；
+  # 构建、迁移这类要跑命令的动作写进 remote.run；备份、清库是运维动作，不进配置。
   # remote 模型：服务器上放一份整仓 git 克隆，deploy 只更新它，不上传任何文件；
   # 运行期数据（库、上传、.env.production）由项目 .gitignore 保证。
   # 切换到 mode: remote 时取消注释并填写：

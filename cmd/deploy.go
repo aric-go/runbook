@@ -296,7 +296,7 @@ func (r *deployRunner) runCommands(commands []string) error {
 }
 
 func (r *deployRunner) bumpVersion() error {
-	file := r.cfg.VersionFile
+	file := filepath.ToSlash(r.layout.VersionFile())
 	r.step("bump version in %s (%s)", file, r.cfg.Level)
 	abs := file
 	if !filepath.IsAbs(abs) {

@@ -108,3 +108,30 @@ func TestNormalizeHealthPath(t *testing.T) {
 		t.Fatalf("defaults not applied: %+v", l)
 	}
 }
+
+func TestLayoutVersionFile(t *testing.T) {
+	if got := DefaultLayout().VersionFile(); got != filepath.Join(ServerDir, PackageJSON) {
+		t.Fatalf("workspace version file = %q", got)
+	}
+	if got := DefaultSingleLayout().VersionFile(); got != PackageJSON {
+		t.Fatalf("single version file = %q", got)
+	}
+}
+
+func TestVersionFileAt(t *testing.T) {
+	plain := t.TempDir()
+	writeFile(t, filepath.Join(plain, PackageJSON), `{"name":"x"}`)
+	if got := VersionFileAt(plain); got != PackageJSON {
+		t.Fatalf("plain package version file = %q", got)
+	}
+
+	ws := t.TempDir()
+	writeFile(t, filepath.Join(ws, PackageJSON), `{"name":"x"}`)
+	writeFile(t, filepath.Join(ws, WebPackageJSON), `{"name":"web"}`)
+	if err := os.MkdirAll(filepath.Join(ws, ServerDir), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if got := VersionFileAt(ws); got != filepath.Join(ServerDir, PackageJSON) {
+		t.Fatalf("workspace version file = %q", got)
+	}
+}

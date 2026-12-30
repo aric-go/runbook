@@ -87,6 +87,7 @@ var keyHints = map[string]string{
 	"deploy.remote.install_args":   "removed, always bun install --frozen-lockfile",
 	"deploy.remote.bun_registry":   "removed, bun install uses the server default registry",
 	"deploy.local":                 "removed, taken from project.start",
+	"deploy.version_file":          "removed, derived from project.layout (package.json or apps/server/package.json)",
 }
 
 // ProjectConfig mirrors the top-level sections of runbook.yml.
@@ -187,12 +188,11 @@ func (c ProjectConfig) ValidateCheck() (CheckConfig, error) {
 // Port, health path, branch and the install command are derived from
 // project.start / git, so they are not configurable here.
 type DeployConfig struct {
-	Mode        string       `mapstructure:"mode"`
-	Level       string       `mapstructure:"level"`
-	Bump        *bool        `mapstructure:"bump"`
-	VersionFile string       `mapstructure:"version_file"`
-	Run         Commands     `mapstructure:"run"`
-	Remote      RemoteConfig `mapstructure:"remote"`
+	Mode   string       `mapstructure:"mode"`
+	Level  string       `mapstructure:"level"`
+	Bump   *bool        `mapstructure:"bump"`
+	Run    Commands     `mapstructure:"run"`
+	Remote RemoteConfig `mapstructure:"remote"`
 }
 
 // RemoteConfig describes the server-side git clone that deploy updates. No
@@ -324,12 +324,6 @@ func (c ProjectConfig) ValidateDeploy(root string, layout project.Layout) (Deplo
 	if cfg.Level == "" {
 		cfg.Level = "patch"
 	}
-	if cfg.VersionFile == "" {
-		cfg.VersionFile = project.WebPackageJSON
-		if layout.Kind == project.LayoutSingle {
-			cfg.VersionFile = project.PackageJSON
-		}
-	}
 	if cfg.Bump == nil {
 		return cfg, fmt.Errorf("deploy.bump must be set to true or false")
 	}
@@ -347,9 +341,6 @@ func (c ProjectConfig) ValidateDeploy(root string, layout project.Layout) (Deplo
 	case "patch", "minor", "major":
 	default:
 		return cfg, fmt.Errorf("deploy.level must be patch, minor, or major (got %q)", cfg.Level)
-	}
-	if err := validateSafe("deploy.version_file", filepath.ToSlash(cfg.VersionFile)); err != nil {
-		return cfg, err
 	}
 	if err := validateServiceEndpoint(layout); err != nil {
 		return cfg, err

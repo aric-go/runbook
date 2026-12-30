@@ -290,8 +290,8 @@ deploy:
 	if err != nil {
 		t.Fatalf("ValidateDeploy: %v", err)
 	}
-	if got.VersionFile != project.PackageJSON {
-		t.Fatalf("version_file = %q", got.VersionFile)
+	if vf := layout.VersionFile(); vf != project.PackageJSON {
+		t.Fatalf("single layout version file = %q", vf)
 	}
 	if got.Bump == nil || !*got.Bump {
 		t.Fatal("bump should stay true")
@@ -301,6 +301,27 @@ deploy:
 	}
 	if len(got.Remote.Run) != 1 || got.Remote.Run[0] != "bun db/migrate.ts" {
 		t.Fatalf("remote.run = %v", got.Remote.Run)
+	}
+}
+
+func TestValidateDeployRejectsVersionFile(t *testing.T) {
+	root := t.TempDir()
+	yml := `project:
+  layout: single
+  start:
+    port: 3210
+    health_path: /api/health
+deploy:
+  mode: local
+  bump: true
+  version_file: package.json
+`
+	if err := os.WriteFile(filepath.Join(root, ProjectFileName), []byte(yml), 0644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := LoadProject(root)
+	if err == nil || !strings.Contains(err.Error(), "deploy.version_file") {
+		t.Fatalf("version_file must be rejected as an unknown key, got %v", err)
 	}
 }
 

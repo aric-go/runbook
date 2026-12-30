@@ -244,7 +244,7 @@ runbook init          # 生成 runbook.yml；已存在时报错
 runbook i -f          # 覆盖已存在的文件
 ```
 
-生成文件按子命令分段：`project:`（`layout` / `dev.run` / `start` / `check.run` + `check.smoke`）与 `deploy:`（`mode` / `level` / `bump` / `run` / `version_file`，远端只留 4 个字段，示例以注释给出），不含 `version` 字段；文件随项目进 git，只放非敏感配置，凭据留在被 gitignore 的 `.env.production`。
+生成文件按子命令分段：`project:`（`layout` / `dev.run` / `start` / `check.run` + `check.smoke`）与 `deploy:`（`mode` / `level` / `bump` / `run`，远端只留 4 个字段，示例以注释给出），不含 `version` 字段；文件随项目进 git，只放非敏感配置，凭据留在被 gitignore 的 `.env.production`。
 
 | Flag | 说明 |
 | --- | --- |
@@ -254,7 +254,7 @@ runbook i -f          # 覆盖已存在的文件
 
 读取项目根 `runbook.yml` 的 `deploy:` 段，校验后执行「版本号递增 → `deploy.run` 本地预检 → 本机重启 / 服务器 pull 重启」：
 
-- 版本递增：按 `deploy.version_file`（workspace 缺省 `apps/web/package.json`，single 缺省 `package.json`）递增并提交 `chore(release): vX.Y.Z`；`deploy.bump: false` 可跳过。
+- 版本递增：文件由 `project.layout` 推导——workspace 是 `apps/server/package.json`，single 是根 `package.json`——递增后提交 `chore(release): vX.Y.Z`；`deploy.bump: false` 可跳过。
 - `deploy.run` 非空时在项目根顺序执行，作为本地预检（其产物不上传，远端构建用 `remote.run`）。
 - `mode: local`：复用 `internal/proc` 以 `NODE_ENV=production` 重启后端并轮询健康检查；端口与健康路径取 `project.start`，布局声明了 `env_file` 时就要求它存在。
 - `mode: remote`：服务器上保留一份整仓 git 克隆，**不上传任何文件**。要配的只有 4 个字段——`host` / `app_dir` / `service` / `run`，其余全部推导：
@@ -265,7 +265,6 @@ deploy:
   level: patch
   bump: true
   run: []                          # 本地预检
-  version_file: package.json
   remote:
     host: aly1                     # ssh 别名
     app_dir: /srv/hono-cms         # 服务器上已有的克隆（不会自动 clone）

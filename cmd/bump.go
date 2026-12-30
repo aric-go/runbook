@@ -35,20 +35,21 @@ func newBumpCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			file := filepath.Join(workDir, project.PackageJSON)
+			name := project.VersionFileAt(workDir)
+			file := filepath.Join(workDir, name)
 			info, err := os.Stat(file)
 			if err != nil {
-				return fmt.Errorf("stat %s: %w", project.PackageJSON, err)
+				return fmt.Errorf("stat %s: %w", name, err)
 			}
 			data, err := os.ReadFile(file)
 			if err != nil {
-				return fmt.Errorf("read %s: %w", project.PackageJSON, err)
+				return fmt.Errorf("read %s: %w", name, err)
 			}
 			// Documents without a top-level version get one inserted at 0.0.0
 			// first, so bump works on fresh starters too.
 			src, cur, err := ver.EnsureVersion(string(data), "0.0.0")
 			if err != nil {
-				return fmt.Errorf("%s: %w", project.PackageJSON, err)
+				return fmt.Errorf("%s: %w", name, err)
 			}
 			next, err := ver.Next(cur, level, preid)
 			if err != nil {
@@ -56,14 +57,14 @@ func newBumpCmd() *cobra.Command {
 			}
 			updated, err := ver.ReplaceVersion(src, next.String())
 			if err != nil {
-				return fmt.Errorf("%s: %w", project.PackageJSON, err)
+				return fmt.Errorf("%s: %w", name, err)
 			}
 			if err := os.WriteFile(file, []byte(updated), info.Mode().Perm()); err != nil {
-				return fmt.Errorf("write %s: %w", project.PackageJSON, err)
+				return fmt.Errorf("write %s: %w", name, err)
 			}
 			verbose, _ := cmd.Flags().GetBool("verbose")
 			if verbose {
-				fmt.Fprintf(cmd.ErrOrStderr(), "[bump] %s -> %s (%s)\n", cur, next, project.PackageJSON)
+				fmt.Fprintf(cmd.ErrOrStderr(), "[bump] %s -> %s (%s)\n", cur, next, name)
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), next.String())
 			return nil

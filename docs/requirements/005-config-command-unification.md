@@ -125,7 +125,6 @@ deploy:
   level: patch
   bump: true
   run: []
-  version_file: package.json
   remote:
     host: aly1
     app_dir: /srv/hono-cms
@@ -297,7 +296,7 @@ runbook check && runbook deploy -n
 | `remote.bun_registry` | 删除 | 用服务器默认 registry，镜像属于机器配置而非项目配置 |
 | `remote.db_file` / `backup_dir` / `migrate` | 删除 | deploy 不管理数据库：库路径按项目约定（样例是 Rails 的 `storage/production.sqlite3`），备份是运维动作，迁移在进程启动时 `db:prepare` 完成 |
 
-删除后 `remote` 只剩 `host` / `app_dir` / `service` / `run`；`deploy` 只剩 `mode` / `level` / `bump` / `run` / `version_file` / `remote`。
+删除后 `remote` 只剩 `host` / `app_dir` / `service` / `run`；`deploy` 只剩 `mode` / `level` / `bump` / `run` / `remote`。
 
 ### 11.3 迁移示例（hono-cms-bun-starter）
 

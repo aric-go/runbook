@@ -37,7 +37,6 @@ deploy:
   level: patch                   # patch | minor | major，可被位置参数覆盖
   bump: true                     # 行为开关，必须显式写
   run: []                        # 本地预检命令，如 [bunx tsc --noEmit]；产物不上传
-  version_file: apps/web/package.json   # single 布局填 package.json
   remote:                        # 仅 mode: remote，四个字段，别的都推导
     host: prod                   # ssh 别名
     app_dir: /srv/app            # 服务器上已有的整仓克隆
@@ -46,7 +45,7 @@ deploy:
       - bun run css:build
 ```
 
-除这八个字段外没有别的配置位：端口与健康路径取 `project.start`，分支跟随当前检出，`bun install --frozen-lockfile` 与 30s 健康预算都是固定行为。
+除这七个字段外没有别的配置位：端口与健康路径取 `project.start`，分支跟随当前检出，升版本的文件由 `project.layout` 决定，`bun install --frozen-lockfile` 与 30s 健康预算都是固定行为。
 
 `run` 与 `deploy.run` / `remote.run` 都是「一条命令或命令列表」，每条原样交给平台 shell（`sh -c`；Windows `cmd /C`），列表顺序执行、失败即停。空列表表示跳过该步骤。
 
@@ -55,7 +54,7 @@ deploy:
 执行前一次性完成，任一失败即返回且不触碰文件与远端：
 
 1. `runbook.yml` 存在；**任何未知字段直接报错**，已删掉的字段会给出改法提示（`deploy.local` → "taken from project.start"、`db_file` / `backup_dir` → "deploy does not manage databases"、`migrate` → "deploy does not run migrations"、`branch` → "deploy follows the checked-out branch"、`install_args` → "always bun install --frozen-lockfile" 等），不做兼容。
-2. `mode` ∈ `local` / `remote`；`level` ∈ `patch` / `minor` / `major`；`bump` 必须显式写 `true` / `false`；`version_file` 缺省按布局（workspace `apps/web/package.json`、single `package.json`）。
+2. `mode` ∈ `local` / `remote`；`level` ∈ `patch` / `minor` / `major`；`bump` 必须显式写 `true` / `false`；升版本的文件由布局推导（workspace `apps/server/package.json`、single 根 `package.json`）。
 3. 命令条目不能为空字符串（写成空会报 `deploy.run[n] is empty`）。
 4. `project.start` 的 `port`（1–65535）与 `health_path`（以 `/` 开头且无空白/引号）必须可用，两种模式都读它。
 5. `mode: local`：布局声明了 `env_file` 时该文件必须存在（错误为 `restarting in production needs <env_file>`），端口与健康路径取 `project.start`，健康预算固定 10s。
@@ -66,7 +65,7 @@ deploy:
 
 | 阶段 | `mode: local` | `mode: remote` |
 |------|---------------|----------------|
-| 版本递增 | `deploy.bump: true` 时纯 Go 递增 `deploy.version_file` 并提交 `chore(release): vX.Y.Z` | 同左 |
+| 版本递增 | `deploy.bump: true` 时纯 Go 递增布局对应的 `package.json` 并提交 `chore(release): vX.Y.Z` | 同左 |
 | 本地预检 | `deploy.run` 逐条在项目根执行，失败即中止 | 同左 |
 | 发布 | `runbook down` 语义停旧进程 → 以 `NODE_ENV=production`、`PORT=<project.start.port>` 起 `bun <entry>` → 轮询健康检查（10s） | 服务器上整仓克隆的 pull → 装依赖 → `remote.run` → 重启 → 健康检查（30s），**不上传任何文件** |
 
