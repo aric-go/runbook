@@ -19,7 +19,7 @@ type ExitError struct{ Code int }
 func (e ExitError) Error() string { return fmt.Sprintf("exit status %d", e.Code) }
 
 // version is injected at build time via -ldflags "-X cmd.version=<ver>".
-var version = "1.0.0"
+var version = "1.0.1"
 
 func newRootCmd() *cobra.Command {
 	root := &cobra.Command{

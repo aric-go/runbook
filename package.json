@@ -1,6 +1,6 @@
 {
   "name": "runbook",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "description": "Reusable Go CLI for project tasks, releases, and daemon lifecycle.",
