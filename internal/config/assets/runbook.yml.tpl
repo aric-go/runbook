@@ -20,7 +20,7 @@ project:
     env_file: apps/server/.env.production   # 留空表示 --prod 时不校验
 
   # `runbook check`：先顺序跑 run，再按 smoke 起一次生产入口探 health_path 后停掉。
-  # smoke 用独立的 .run/check.pid 与 .run/check.log，默认自动挑空闲端口，不会碰
+  # smoke 用独立的 .run/check.pid（不写日志，输出直接到终端），默认自动挑空闲端口，不会碰
   # 正在运行的 start 进程，也不会误杀它。
   check:
     run: []                            # 例如 ["bunx tsc --noEmit", "bun run css:build"]

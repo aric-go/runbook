@@ -73,7 +73,8 @@ commands:
       Read project.check from runbook.yml and run it in order. Every project.check.run
       entry goes through the platform shell in the project root; the run stops at the
       first failure. project.check.smoke starts the production entry once on a throwaway
-      port with its own pid/log (.run/check.pid / .run/check.log), waits for
+      port with its own pid file (.run/check.pid, no log: output goes to the
+      terminal), waits for
       project.start.health_path to answer and stops it again. It never touches
       project.start.pid_file, so a running dev or background server is neither killed
       nor mistaken for the smoke instance. smoke.enabled: false skips the whole phase;

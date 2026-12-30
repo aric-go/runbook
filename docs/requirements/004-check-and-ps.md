@@ -165,7 +165,7 @@ $ runbook check
 ▸ smoke: start entry on :61887 (NODE_ENV=development)
 recent log output:
   error: Cannot find module 'app/server.tsx'
-smoke log: .run/check.log
+smoke output streams to the terminal (no log file)
 check failed at smoke: health check failed after 20s: ...
 ```
 
@@ -234,7 +234,7 @@ project:
 
 * 选端口：`port: 0` 时 `net.Listen("tcp", "127.0.0.1:0")` 取一个空闲端口后立即关闭（存在极小的 TOCTOU 窗口，可接受；输出里打印实际端口，失败时一眼能看出是否端口冲突）；
 
-* 用**临时 pid/log**：`.run/check.pid`、`.run/check.log`，绝不写 `.run/server.pid`；
+* 用**临时 pid**：`.run/check.pid`，绝不写 `.run/server.pid`；不落日志文件，输出直接到终端；
 
 * `proc.Start`（复用，含 `WaitHealth`）→ 成功即健康通过，**不需要 curl**；
 
@@ -310,7 +310,7 @@ project:
 | `net.Listen(:0)` 取端口后到 `start` 之间存在 TOCTOU 窗口 | 窗口毫秒级；失败时输出实际端口与日志尾部，能直接判断是否 EADDRINUSE                          |
 | `steps` 里放入交互式 / 长驻命令                         | 文档与 `strings.yml` 明确 "只放非交互、有退出码的命令"；`--no-smoke` / `-n` 提供分步调试  |
 | smoke 每次都跑一遍 bun 启动，check 变慢（hono 约 2s 起）     | 可接受；`--no-smoke` 给快速路径                                           |
-| 临时 `.run/check.log` 堆积                        | 每次 check 覆盖写；`just clean` 清 `.run`；不新增保留策略                       |
+| ~~临时 `.run/check.log` 堆积~~                     | 已改为不写日志（子进程输出直连终端），不再有这个文件                              |
 | 前台 dev 占着 3210，用户仍想看端口归属                      | `ps` 的三态里第三态专门处理 "被非 runbook 进程占用"                               |
 | Windows 上 `start` 不可用导致 check 失败              | check 先探测 `proc` 能力，Windows 直接报 "不支持后台进程，仅执行 steps"（与现有 stub 一致） |
 | 与 `runbook start` 共享 `proc` 原语，改动波及 start     | `proc.Start/Stop` 签名不变，只新增 `Status` / `PortState` / `Describe`   |
@@ -395,7 +395,7 @@ project:
 
 2. `runbook check` 在 tsc 报错时退出码非零，且信息里含步骤序号与命令。
 
-3. smoke 失败时打印 `.run/check.log` 尾部，且 `.run/check.pid` 不残留。
+3. smoke 失败时输出已直接在终端可见，且 `.run/check.pid` 不残留、不产生日志文件。
 
 4. 端口被外部进程占用时 `runbook ps` 输出占用者（macOS 有 `lsof`），`lsof` 不可用环境下退化为 "被其他进程占用"。
 

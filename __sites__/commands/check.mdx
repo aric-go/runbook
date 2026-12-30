@@ -62,7 +62,7 @@ project:
 1. 定位项目根，读取并校验 `project.check`；`-n` 时打印计划后返回。
 2. `run` 逐条在项目根通过平台 shell 执行，stdout/stderr 直通；任一条非零退出立即中止，并报告失败位置与命令。
 3. smoke（`smoke.enabled: true` 时）：
-   - 用 `.run/check.pid` 与 `.run/check.log`（跟随 `project.start.pid_file` 所在目录）启动入口，**不写 `project.start.pid_file`**；
+   - 用 `.run/check.pid`（跟随 `project.start.pid_file` 所在目录）启动入口，**不写 `project.start.pid_file`**；不产生日志文件，子进程输出直接打到终端；
    - 端口默认由内核分配，避开正在运行的 dev 或后台服务；
    - 轮询 `project.start.health_path` 直到通过（`proc.Start` 内置，无需额外探测）；
    - 然后用 2s 宽限期优雅停止，必要时 `SIGKILL` 兜底并清理 pid。

@@ -30,7 +30,8 @@ type StartOptions struct {
 	Args      []string
 	Env       []string
 	PidFile   string
-	LogFile   string
+	LogFile   string        // empty means the child writes to Out instead of a file
+	Out       io.Writer     // where child stdout/stderr go when LogFile is empty
 	HealthURL string        // empty skips the health check
 	Timeout   time.Duration // total health check budget
 	Interval  time.Duration // health check poll interval
@@ -61,28 +62,46 @@ func Start(opts StartOptions) (int, error) {
 	if err := os.MkdirAll(filepath.Dir(opts.PidFile), 0755); err != nil {
 		return 0, err
 	}
-	if err := os.MkdirAll(filepath.Dir(opts.LogFile), 0755); err != nil {
-		return 0, err
-	}
-	logFile, err := os.OpenFile(opts.LogFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
-	if err != nil {
-		return 0, fmt.Errorf("open log %s: %w", opts.LogFile, err)
+	// A long-running daemon needs a log file; a throwaway process (check smoke)
+	// is better served by streaming straight to the terminal.
+	var logFile *os.File
+	if opts.LogFile != "" {
+		if err := os.MkdirAll(filepath.Dir(opts.LogFile), 0755); err != nil {
+			return 0, err
+		}
+		f, err := os.OpenFile(opts.LogFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+		if err != nil {
+			return 0, fmt.Errorf("open log %s: %w", opts.LogFile, err)
+		}
+		logFile = f
 	}
 
 	cmd := exec.Command(opts.Program, opts.Args...)
 	cmd.Dir = opts.Dir
 	cmd.Env = opts.Env
-	cmd.Stdout = logFile
-	cmd.Stderr = logFile
+	switch {
+	case logFile != nil:
+		cmd.Stdout = logFile
+		cmd.Stderr = logFile
+	case opts.Out != nil:
+		cmd.Stdout = opts.Out
+		cmd.Stderr = opts.Out
+	}
 	if err := setDetached(cmd); err != nil {
-		logFile.Close()
+		if logFile != nil {
+			logFile.Close()
+		}
 		return 0, err
 	}
 	if err := cmd.Start(); err != nil {
-		logFile.Close()
+		if logFile != nil {
+			logFile.Close()
+		}
 		return 0, fmt.Errorf("start %s: %w", opts.Program, err)
 	}
-	logFile.Close()
+	if logFile != nil {
+		logFile.Close()
+	}
 
 	pid := cmd.Process.Pid
 	// Reap the child when it exits. Without this, a command that starts and
@@ -101,7 +120,9 @@ func Start(opts StartOptions) (int, error) {
 		if err := WaitHealth(opts.HealthURL, opts.Timeout, opts.Interval); err != nil {
 			_ = killForce(pid)
 			_ = RemovePID(opts.PidFile)
-			PrintLogTail(diag, opts.LogFile, 20)
+			if opts.LogFile != "" {
+				PrintLogTail(diag, opts.LogFile, 20)
+			}
 			return 0, err
 		}
 	}

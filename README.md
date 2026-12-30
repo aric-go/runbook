@@ -200,8 +200,8 @@ runbook ps -p 3300        # 探测别的端口
 读 `runbook.yml` 的 `project.check`，先跑 `run` 再按 `smoke` 做一次隔离的冒烟：
 
 - `run` 在项目根通过平台 shell 顺序执行，stdout/stderr 直通，任一条非零退出立即中止并报告失败位置。
-- `smoke.enabled: true` 时用 `.run/check.pid` / `.run/check.log` 起入口，**不碰 `project.start.pid_file`**；端口默认由内核分配（`port: 0`），因此 `just dev` 或后台服务正在运行时既不会被杀，也不会把自己的健康响应当成本次 smoke 通过。`proc.Start` 内建的健康轮询成功即通过，不需要额外 `curl`。
-- 收尾用 2s 宽限期优雅停止（`-V` 才显示强制 kill 的诊断），失败时打印 `.run/check.log` 尾部。
+- `smoke.enabled: true` 时用 `.run/check.pid` 起入口，**不碰 `project.start.pid_file`**；端口默认由内核分配（`port: 0`），因此 `just dev` 或后台服务正在运行时既不会被杀，也不会把自己的健康响应当成本次 smoke 通过。`proc.Start` 内建的健康轮询成功即通过，不需要额外 `curl`。
+- 收尾用 2s 宽限期优雅停止（`-V` 才显示强制 kill 的诊断）。smoke 不写日志文件：这个进程只活几秒，输出直接打在终端上，失败原因当场可见。
 
 ```yaml
 project:
