@@ -74,7 +74,7 @@ runbook -c apps/web dev  # 从子目录定位项目根
 
 无需额外 flag，仅使用全局 `-c/--cwd` 与 `-V/--verbose`（`-V` 输出子进程 PID、项目根与命令到 stderr）。`project.dev.run` 写了多条会直接报错。
 
-## `bump`（别名 `bv`）
+## `bump`（别名 `bp`）
 
 只读写当前目录（或 `-c/--cwd` 指定目录）下的 `package.json` 顶层 `version`：
 

@@ -42,7 +42,7 @@ func TestRootHelpShowsAliases(t *testing.T) {
 	}
 	out := buf.String()
 	for _, want := range []string{
-		"[alias: bv]", "[alias: d]", "[alias: dp]", "[alias: dw]", "[alias: i]", "[alias: l]", "[alias: up]",
+		"[alias: bp]", "[alias: d]", "[alias: dp]", "[alias: dw]", "[alias: i]", "[alias: l]", "[alias: up]",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("help output should contain %q, got:\n%s", want, out)

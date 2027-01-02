@@ -16,7 +16,7 @@ func newBumpCmd() *cobra.Command {
 	var level, preid string
 	c := &cobra.Command{
 		Use:     "bump [level]",
-		Aliases: []string{"bv"},
+		Aliases: []string{"bp"},
 		Short:   viper.GetString("commands.bump.short"),
 		Long:    viper.GetString("commands.bump.long"),
 		Args:    cobra.MaximumNArgs(1),

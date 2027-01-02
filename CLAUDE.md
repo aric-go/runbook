@@ -59,7 +59,7 @@ pnpm docs:preview
 ```
 main.go                         入口，调用 cmd.Execute()
 cmd/root.go                     根命令定义与 Execute()
-cmd/bump.go                     bump 命令（别名 bv，纯 Go 读写当前目录 package.json）
+cmd/bump.go                     bump 命令（别名 bp，纯 Go 读写当前目录 package.json）
 cmd/start.go                    start 命令（别名 up，后台启动 apps/server 并轮询健康）
 cmd/down.go                     down 命令（别名 dw，SIGTERM/SIGKILL 停止后台服务并清理 PID）
 cmd/dev.go                      dev 命令（别名 d，前台 bun run dev、进程组信号转发与退出码透传）

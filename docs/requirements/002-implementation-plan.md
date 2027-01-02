@@ -38,7 +38,7 @@
 
 所有命令沿用 `CLAUDE.md` 约定：设置 `Aliases`，flag 使用带短名的 `P` 系列方法，帮助文案集中在 `internal/config/assets/strings.yml`。全局 flag：`-c/--cwd`（指定项目根目录）、`-V/--verbose`（`-v` 已由模板占用为 `--version` 短名）。
 
-### 3.1 `bump`（别名 `bv`）—— 核心命令，纯 Go 实现
+### 3.1 `bump`（别名 `bp`）—— 核心命令，纯 Go 实现
 
 ```sh
 runbook bump                      # patch +1（默认），如 0.0.0 -> 0.0.1
